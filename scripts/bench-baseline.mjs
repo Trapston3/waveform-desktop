@@ -12,7 +12,7 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const ROOT = process.cwd();
 const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-const VERSION = pkg.version || '1.3.6';
+const VERSION = pkg.version || '1.3.7';
 
 const V134_APP_PATCH_BYTES = 29997800; // Measured WaveForm-AppPatch-1.3.4.zip baseline
 const V134_FONT_OTF_BYTES = 11485556; // Measured 5 SF Pro Display .otf files before WOFF2 conversion

@@ -127,12 +127,12 @@ export const UpdatePromptModal: React.FC = () => {
   const isError = state.status === 'error';
 
   useEffect(() => {
-    if (!state.updatedFromVersion || isModalOpen) return;
+    if ((!state.updatedFromVersion && !state.updateFailed) || isModalOpen) return;
     const timer = setTimeout(() => {
       dismissUpdatedToast();
     }, 6000);
     return () => clearTimeout(timer);
-  }, [state.updatedFromVersion, isModalOpen, dismissUpdatedToast]);
+  }, [state.updatedFromVersion, state.updateFailed, isModalOpen, dismissUpdatedToast]);
 
   const handleDismissOrMinimize = () => {
     if (isLocked) return;
@@ -159,7 +159,21 @@ export const UpdatePromptModal: React.FC = () => {
   }, [isModalOpen, isLocked, isDownloading]);
 
   if (!isModalOpen) {
-    if (!state.updatedFromVersion) return null;
+    if (!state.updatedFromVersion) {
+      if (!state.updateFailed) return null;
+      return (
+        <div
+          role="status"
+          data-testid="update-failed-toast"
+          onClick={dismissUpdatedToast}
+          className="fixed bottom-24 right-6 z-[75] flex items-center gap-2.5 px-4 py-2.5 rounded-2xl liquid-glass-capsule border border-red-400/40 text-xs font-semibold text-white shadow-2xl cursor-pointer animate-in fade-in slide-in-from-bottom-2 duration-200"
+        >
+          <AlertTriangle size={15} className="text-red-400 shrink-0" />
+          <span>Update failed — rolled back (see updater.log)</span>
+          <X size={13} className="text-white/50 hover:text-white ml-1" />
+        </div>
+      );
+    }
     return (
       <div
         role="status"

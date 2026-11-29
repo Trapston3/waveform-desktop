@@ -350,6 +350,7 @@ export interface AppUpdateState {
   deltaChangedCount?: number | null;
   deltaRemovedCount?: number | null;
   updatedFromVersion?: string | null;
+  updateFailed?: boolean;
   dismissedThisSession: boolean;
   progress: AppUpdateProgress | null;
   error: string | null;
@@ -383,6 +384,7 @@ const DEFAULT_UPDATE_STATE: AppUpdateState = {
   deltaChangedCount: null,
   deltaRemovedCount: null,
   updatedFromVersion: null,
+  updateFailed: false,
   dismissedThisSession: false,
   progress: null,
   error: null,
@@ -497,7 +499,7 @@ const updateStoreApi = createStore<UpdateStore>((set, get) => {
 
     dismissUpdatedToast: () =>
       set((prev) => ({
-        state: { ...prev.state, updatedFromVersion: null },
+        state: { ...prev.state, updatedFromVersion: null, updateFailed: false },
       })),
 
     openModal: () => set({ isModalOpen: true }),

@@ -3,6 +3,7 @@
 
 import { test, describe, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -101,6 +102,8 @@ const {
   parseInstallManifestMeta,
   planDeltaUpdate,
   buildDirectPatchApplierScript,
+  buildDetachedPowerShellSpawnSpec,
+  resolveUpdaterDataDir,
   getInstalledAppVersion,
   verifyFileSha256,
   createAppUpdaterController,
@@ -301,10 +304,11 @@ describe('One-Click In-App Updater & Persistent Cold-Boot Reminder', () => {
     const controller = createAppUpdaterController({
       currentVersion: '1.2.0',
       tempDir: tempRoot,
+      updaterDataDir: path.join(tempRoot, 'updater-data'),
       installDir: path.join(tempRoot, 'install'),
       spawnFn: () => {
         spawnCalled = true;
-        return { unref() {} };
+        return { pid: 12345, unref() {} };
       },
       quitFn: () => {
         quitCalled = true;
@@ -363,6 +367,7 @@ describe('One-Click In-App Updater & Persistent Cold-Boot Reminder', () => {
     const payload = Buffer.from('valid-waveform-nsis-installer-binary');
     const validHash = createHash('sha256').update(payload).digest('hex');
     const installDir = path.join(tempRoot, 'app');
+    const updaterDataDir = path.join(tempRoot, 'updater-data');
     const spawnCalls = [];
     let unrefCalled = false;
     let quitCalled = false;
@@ -371,11 +376,13 @@ describe('One-Click In-App Updater & Persistent Cold-Boot Reminder', () => {
     const controller = createAppUpdaterController({
       currentVersion: '1.2.0',
       tempDir: tempRoot,
+      updaterDataDir,
       installDir,
       quitDelayMs: 30,
       spawnFn: (cmd, args, opts) => {
-        spawnCalls.push({ cmd, args, opts });
+        spawnCalls.push({ cmd, args: [...args], opts });
         return {
+          pid: 4321,
           unref() {
             unrefCalled = true;
           },
@@ -424,15 +431,27 @@ describe('One-Click In-App Updater & Persistent Cold-Boot Reminder', () => {
 
     assert.equal(spawnCalls.length, 1);
     const call = spawnCalls[0];
-    assert.equal(call.cmd, 'powershell.exe');
+    const installerScriptPath = path.join(updaterDataDir, 'apply-installer.ps1');
+    assert.equal(call.cmd, 'cmd.exe');
+    assert.ok(call.args.includes('/d'));
+    assert.ok(call.args.includes('/c'));
+    assert.ok(call.args.includes('start'));
+    assert.ok(call.args.includes('""'));
+    assert.ok(call.args.includes('/min'));
+    assert.ok(call.args.includes('powershell.exe'));
+    assert.ok(call.args.includes('-File'));
+    assert.ok(call.args.includes(`"${installerScriptPath}"`));
     assert.equal(call.opts.detached, true);
     assert.equal(call.opts.stdio, 'ignore');
     assert.equal(call.opts.windowsHide, true);
-    const psCmd = call.args.join(' ');
-    assert.ok(psCmd.includes("'/S'"));
-    assert.ok(psCmd.includes('Start-Process'));
-    assert.ok(psCmd.includes('WaveForm-Setup-1.4.0.exe'));
-    assert.ok(psCmd.includes(path.join(installDir, 'WaveForm.exe')));
+    assert.equal(call.opts.windowsVerbatimArguments, true);
+    const scriptText = fs.readFileSync(installerScriptPath, 'utf-8');
+    assert.ok(scriptText.includes('[START]'));
+    assert.ok(scriptText.includes("'/S'"));
+    assert.ok(scriptText.includes('Start-Process'));
+    assert.ok(scriptText.includes('WaveForm-Setup-1.4.0.exe'));
+    assert.ok(scriptText.includes(path.join(installDir, 'WaveForm.exe')));
+    assert.ok(scriptText.includes('finally'));
     assert.equal(unrefCalled, true);
 
     await new Promise((r) => setTimeout(r, 60));
@@ -672,6 +691,9 @@ describe('One-Click In-App Updater & Persistent Cold-Boot Reminder', () => {
       changedFiles: ['resources\\app.asar'],
       removedFiles: ['resources\\old-asset.txt'],
     });
+    assert.ok(script.includes('param([switch]$Elevated, [switch]$NoRelaunch)'));
+    assert.ok(script.includes('[START]'));
+    assert.ok(script.includes('[System.IO.Directory]::CreateDirectory'));
     assert.ok(script.includes('Get-Process -Id $TargetPid'));
     assert.ok(script.includes('updater.log'));
     assert.ok(script.includes('-Verb RunAs'));
@@ -680,6 +702,8 @@ describe('One-Click In-App Updater & Persistent Cold-Boot Reminder', () => {
     assert.ok(script.includes('DisplayVersion'));
     assert.ok(script.includes('BackupDir'));
     assert.ok(script.includes('--updated-from='));
+    assert.ok(script.includes('--update-failed'));
+    assert.ok(script.includes('finally {'));
     assert.equal(script.includes('/S'), false);
 
     // UpdatePromptModal renders "Updated to v..." toast when updatedFromVersion is set and modal is closed
@@ -690,13 +714,29 @@ describe('One-Click In-App Updater & Persistent Cold-Boot Reminder', () => {
         status: 'up-to-date',
         currentVersion: '1.3.4',
         updatedFromVersion: '1.3.2',
+        updateFailed: false,
       },
     });
     const toastHtml = renderToStaticMarkup(React.createElement(UpdatePromptModal));
     assert.ok(toastHtml.includes('Updated to v1.3.4'));
 
+    useUpdateStore.setState({
+      isModalOpen: false,
+      state: {
+        ...useUpdateStore.getState().state,
+        status: 'available',
+        currentVersion: '1.3.5',
+        updatedFromVersion: null,
+        updateFailed: true,
+      },
+    });
+    const failedToastHtml = renderToStaticMarkup(React.createElement(UpdatePromptModal));
+    assert.ok(failedToastHtml.includes('update-failed-toast'));
+    assert.ok(failedToastHtml.includes('Update failed'));
+
     // Controller end-to-end direct patch run
     const installDir = path.join(tempRoot, 'install');
+    const updaterDataDir = path.join(tempRoot, 'updater-data');
     fs.mkdirSync(path.join(installDir, 'resources'), { recursive: true });
     fs.writeFileSync(path.join(installDir, 'resources', 'install-manifest.tsv'), localTsv, 'utf-8');
 
@@ -709,6 +749,7 @@ describe('One-Click In-App Updater & Persistent Cold-Boot Reminder', () => {
     const ctrl = createAppUpdaterController({
       currentVersion: '1.3.0',
       tempDir: tempRoot,
+      updaterDataDir,
       installDir,
       relaunchExePath: path.join(installDir, 'WaveForm.exe'),
       pid: 9999,
@@ -739,7 +780,7 @@ describe('One-Click In-App Updater & Persistent Cold-Boot Reminder', () => {
       },
       spawnFn: (cmd, args, opts) => {
         spawnedCalls.push({ cmd, args: [...args], opts });
-        return { unref() {} };
+        return { pid: 2468, unref() {} };
       },
       quitFn: () => {
         quitCalled = true;
@@ -755,9 +796,162 @@ describe('One-Click In-App Updater & Persistent Cold-Boot Reminder', () => {
     const installed = await ctrl.downloadAndInstall();
     assert.equal(installed.status, 'installing');
     assert.equal(spawnedCalls.length, 1);
-    assert.ok(spawnedCalls[0].cmd.toLowerCase().includes('powershell'));
+    const patchScriptPath = path.join(updaterDataDir, 'apply-patch.ps1');
+    assert.equal(spawnedCalls[0].cmd, 'cmd.exe');
+    assert.ok(spawnedCalls[0].args.includes('powershell.exe'));
     assert.ok(spawnedCalls[0].args.includes('-File'));
+    assert.ok(spawnedCalls[0].args.includes(`"${patchScriptPath}"`));
+    assert.equal(spawnedCalls[0].opts.windowsVerbatimArguments, true);
+    assert.equal(fs.existsSync(patchScriptPath), true);
     await new Promise((r) => setTimeout(r, 25));
     assert.equal(quitCalled, true);
+
+    // Invalid/missing PID from spawnFn surfaces error and never quits app
+    let badQuit = false;
+    const badSpawnCtrl = createAppUpdaterController({
+      currentVersion: '1.3.0',
+      tempDir: path.join(tempRoot, 'bad-spawn-tmp'),
+      updaterDataDir: path.join(tempRoot, 'bad-spawn-data'),
+      installDir,
+      quitDelayMs: 5,
+      fetchFn: async (url) => {
+        if (url.includes('releases/latest')) {
+          return makeJsonResponse({
+            tag_name: 'v1.3.1',
+            assets: [
+              { name: 'WaveForm-AppPatch-1.3.1.zip', browser_download_url: 'https://example.com/patch.zip', size: patchZipBytes.byteLength },
+              { name: 'install-manifest.tsv', browser_download_url: 'https://example.com/install-manifest.tsv', size: remoteTsvResourcesOnly.length },
+              { name: 'SHA256SUMS.txt', browser_download_url: 'https://example.com/SHA256SUMS.txt', size: sums.length },
+            ],
+          });
+        }
+        if (url.endsWith('install-manifest.tsv')) return new Response(remoteTsvResourcesOnly, { status: 200 });
+        if (url.endsWith('patch.zip')) return makeChunkedBinaryResponse([patchZipBytes]);
+        if (url.endsWith('SHA256SUMS.txt')) return new Response(sums, { status: 200 });
+        throw new Error(`Unexpected URL: ${url}`);
+      },
+      extractZipFn: async (_zipPath, stagingDir) => {
+        fs.mkdirSync(path.join(stagingDir, 'resources'), { recursive: true });
+        fs.writeFileSync(path.join(stagingDir, 'resources', 'app.asar'), newAsarBytes);
+      },
+      spawnFn: () => ({ unref() {} }),
+      quitFn: () => {
+        badQuit = true;
+      },
+    });
+    await badSpawnCtrl.checkForUpdates(true);
+    const badRes = await badSpawnCtrl.downloadAndInstall();
+    assert.equal(badRes.status, 'error');
+    assert.match(badRes.error || '', /valid pid/i);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(badQuit, false);
+
+    assert.ok(resolveUpdaterDataDir().endsWith(path.join('WaveForm')));
+  });
+
+  test('Real Windows PowerShell execution applies staged delta files, logs [START]/[COMPLETE], and works detached via cmd start', { skip: process.platform !== 'win32' }, async () => {
+    const installDir = path.join(tempRoot, 'install [v1.3.5]');
+    const updateDir = path.join(tempRoot, 'WaveForm-Update');
+    const stagingDir = path.join(updateDir, 'staging');
+    const updaterDir = path.join(tempRoot, 'WaveForm Data');
+    const logFilePath = path.join(updaterDir, 'updater.log');
+    const scriptPath = path.join(updaterDir, 'apply-patch.ps1');
+
+    fs.mkdirSync(path.join(installDir, 'resources'), { recursive: true });
+    fs.mkdirSync(path.join(stagingDir, 'resources'), { recursive: true });
+    fs.mkdirSync(updaterDir, { recursive: true });
+
+    const oldAsar = Buffer.from('old-asar-1.3.5');
+    const newAsar = Buffer.from('new-asar-1.3.7-verified-binary');
+    fs.writeFileSync(path.join(installDir, 'resources', 'app.asar'), oldAsar);
+    fs.writeFileSync(
+      path.join(installDir, 'resources', 'app-version.json'),
+      JSON.stringify({ version: '1.3.5', electronVersion: '30.5.1' }, null, 2)
+    );
+    fs.writeFileSync(path.join(installDir, 'resources', 'install-manifest.tsv'), 'resources\\app.asar\told\t14\n');
+
+    fs.writeFileSync(path.join(stagingDir, 'resources', 'app.asar'), newAsar);
+    fs.writeFileSync(
+      path.join(stagingDir, 'resources', 'app-version.json'),
+      JSON.stringify({ version: '1.3.7', electronVersion: '30.5.1' }, null, 2)
+    );
+    fs.writeFileSync(path.join(stagingDir, 'resources', 'install-manifest.tsv'), 'resources\\app.asar\tnew\t31\n');
+
+    const psText = buildDirectPatchApplierScript({
+      targetPid: 0,
+      installDir,
+      stagingDir,
+      updateDir,
+      relaunchExePath: path.join(installDir, 'WaveForm.exe'),
+      targetVersion: '1.3.7',
+      fromVersion: '1.3.5',
+      logFilePath,
+      changedFiles: ['resources\\app.asar'],
+      removedFiles: [],
+    });
+    fs.writeFileSync(scriptPath, `\uFEFF${psText}`, 'utf-8');
+
+    const execRes = spawnSync(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptPath, '-NoRelaunch'],
+      { encoding: 'utf-8', windowsHide: true, timeout: 15000 }
+    );
+    assert.equal(execRes.status, 0, `powershell.exe failed: ${execRes.stderr || execRes.stdout}`);
+    assert.equal(fs.existsSync(logFilePath), true, 'updater.log must be created');
+    const logText = fs.readFileSync(logFilePath, 'utf-8');
+    assert.match(logText, /\[START\]/);
+    assert.match(logText, /\[COMPLETE\]/);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(installDir, 'resources', 'app-version.json'), 'utf-8')).version, '1.3.7');
+    assert.deepEqual(fs.readFileSync(path.join(installDir, 'resources', 'app.asar')), newAsar);
+    assert.equal(fs.existsSync(updateDir), false, 'UpdateDir staging folder must be cleaned up');
+
+    // Also verify the exact detached `cmd.exe /d /c start "" /min powershell.exe ...` spawn spec end-to-end
+    const installDir2 = path.join(tempRoot, 'install-detached [1.3.5]');
+    const updateDir2 = path.join(tempRoot, 'WaveForm-Update-Detached');
+    const stagingDir2 = path.join(updateDir2, 'staging');
+    const logFile2 = path.join(updaterDir, 'updater-detached.log');
+    const scriptPath2 = path.join(updaterDir, 'apply-patch-detached.ps1');
+    const newAsar2 = Buffer.from('detached-asar-1.3.7-ok');
+
+    fs.mkdirSync(path.join(installDir2, 'resources'), { recursive: true });
+    fs.mkdirSync(path.join(stagingDir2, 'resources'), { recursive: true });
+    fs.writeFileSync(path.join(installDir2, 'resources', 'app.asar'), oldAsar);
+    fs.writeFileSync(path.join(installDir2, 'resources', 'app-version.json'), JSON.stringify({ version: '1.3.5' }));
+    fs.writeFileSync(path.join(installDir2, 'resources', 'install-manifest.tsv'), 'resources\\app.asar\told\t14\n');
+    fs.writeFileSync(path.join(stagingDir2, 'resources', 'app.asar'), newAsar2);
+    fs.writeFileSync(path.join(stagingDir2, 'resources', 'app-version.json'), JSON.stringify({ version: '1.3.7' }));
+    fs.writeFileSync(path.join(stagingDir2, 'resources', 'install-manifest.tsv'), 'resources\\app.asar\tnew\t22\n');
+
+    const psText2 = buildDirectPatchApplierScript({
+      targetPid: 0,
+      installDir: installDir2,
+      stagingDir: stagingDir2,
+      updateDir: updateDir2,
+      relaunchExePath: path.join(installDir2, 'WaveForm.exe'),
+      targetVersion: '1.3.7',
+      fromVersion: '1.3.5',
+      logFilePath: logFile2,
+      changedFiles: ['resources\\app.asar'],
+      removedFiles: [],
+    });
+    fs.writeFileSync(scriptPath2, `\uFEFF${psText2}`, 'utf-8');
+
+    const spec = buildDetachedPowerShellSpawnSpec(scriptPath2, ['-NoRelaunch']);
+    const child = spawn(spec.command, spec.args, spec.options);
+    assert.ok(typeof child.pid === 'number' && child.pid > 0);
+    child.unref();
+
+    const deadline = Date.now() + 10000;
+    let completed = false;
+    while (Date.now() < deadline) {
+      if (fs.existsSync(logFile2) && /\[COMPLETE\]/.test(fs.readFileSync(logFile2, 'utf-8'))) {
+        completed = true;
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    assert.equal(completed, true, 'Detached cmd start powershell patcher must write [COMPLETE] to updater.log');
+    assert.equal(JSON.parse(fs.readFileSync(path.join(installDir2, 'resources', 'app-version.json'), 'utf-8')).version, '1.3.7');
+    assert.deepEqual(fs.readFileSync(path.join(installDir2, 'resources', 'app.asar')), newAsar2);
   });
 });

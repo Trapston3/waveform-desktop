@@ -101,6 +101,7 @@ async function runInElectron() {
       currentVersion: '1.3.4',
       isPortable: false,
       tempDir: tmpRoot,
+      updaterDataDir: updateDir,
       installDir,
       quitDelayMs: 5,
       fetchFn: async (url) => {
@@ -143,7 +144,7 @@ async function runInElectron() {
         rawFs.mkdirSync(destRes, { recursive: true });
         rawFs.writeFileSync(path.join(destRes, 'app.asar'), asarBytes);
       },
-      spawnFn: () => ({ unref() {} }),
+      spawnFn: () => ({ pid: 12345, unref() {} }),
       quitFn: () => {},
     });
 

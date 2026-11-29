@@ -4,7 +4,7 @@
   <p><strong>Apple Music-inspired Liquid Glass desktop music player built with Electron, React 19, a Rust <code>napi-rs</code> Native Performance Core, Web Audio DSP, and 12 hardware-accelerated lyric visualizers.</strong></p>
 
   <p>
-    <a href="https://github.com/Trapston3/waveform-desktop/releases/tag/v1.3.6"><img src="https://img.shields.io/badge/Release-v1.3.6-FA2D48?style=flat-square&logo=github&logoColor=white" alt="Release v1.3.6" /></a>
+    <a href="https://github.com/Trapston3/waveform-desktop/releases/tag/v1.3.7"><img src="https://img.shields.io/badge/Release-v1.3.7-FA2D48?style=flat-square&logo=github&logoColor=white" alt="Release v1.3.7" /></a>
     <img src="https://img.shields.io/badge/Rust-waveform--core_Workspace-DEA584?style=flat-square&logo=rust&logoColor=black" alt="Rust waveform-core Workspace" />
     <img src="https://img.shields.io/badge/Electron-30.5.1-47848F?style=flat-square&logo=electron&logoColor=white" alt="Electron" />
     <img src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black" alt="React 19" />
@@ -67,12 +67,12 @@ irm https://raw.githubusercontent.com/Trapston3/waveform-desktop/main/scripts/in
 
 ### Direct `.exe` Download & Fast Delta Updater
 
-Grab [`WaveForm-Setup-1.3.6.exe`](https://github.com/Trapston3/waveform-desktop/releases/download/v1.3.6/WaveForm-Setup-1.3.6.exe) (NSIS installer) or [`WaveForm-Portable-1.3.6.exe`](https://github.com/Trapston3/waveform-desktop/releases/download/v1.3.6/WaveForm-Portable-1.3.6.exe) (standalone executable) from the [v1.3.6 Releases page](https://github.com/Trapston3/waveform-desktop/releases/tag/v1.3.6).
+Grab [`WaveForm-Setup-1.3.7.exe`](https://github.com/Trapston3/waveform-desktop/releases/download/v1.3.7/WaveForm-Setup-1.3.7.exe) (NSIS installer) or [`WaveForm-Portable-1.3.7.exe`](https://github.com/Trapston3/waveform-desktop/releases/download/v1.3.7/WaveForm-Portable-1.3.7.exe) (standalone executable) from the [v1.3.7 Releases page](https://github.com/Trapston3/waveform-desktop/releases/tag/v1.3.7).
 
 ### One-Click In-App Auto-Updater (`electron/appUpdater.ts`, `UpdatePromptModal.tsx`)
 
 - **Cold-Boot Update Reminder**: Automatically checks GitHub Releases ~2.5s after launch (silent on offline/network errors). Choosing **Remind Me Next Launch** dismisses the prompt only for the active session and keeps a subtle **Update Available** pill in the title bar.
-- **Direct Delta-File Self-Updater**: Compares `resources/install-manifest.tsv` & `electronVersion` against the remote release manifest while ignoring `WaveForm.exe` version-stamp diffs when the Electron runtime matches. Streams `WaveForm-AppPatch-<version>.zip`, verifies SHA-256 digests on both archive and extracted files, atomically updates `resources/` including `resources/app-version.json` with 12x retry, backup/rollback, UAC elevation prompt when needed, and `--updated-from` confirmation toast on relaunch.
+- **Direct Delta-File Self-Updater (`v1.3.7` Hardened)**: Compares `resources/install-manifest.tsv` & `electronVersion` against the remote release manifest while ignoring `WaveForm.exe` version-stamp diffs when the Electron runtime matches. Streams `WaveForm-AppPatch-<version>.zip`, verifies SHA-256 digests on both archive and extracted files, spawns `%LOCALAPPDATA%\WaveForm\apply-patch.ps1` detached from Electron's Windows Job Object via `cmd.exe /d /c start`, logs `[START]` through `[COMPLETE]`/`[ERROR]` to `%LOCALAPPDATA%\WaveForm\updater.log`, uses `-LiteralPath` with 12x retry, backup/rollback, UAC elevation prompt when needed, and guaranteed `try/finally` relaunch with `--updated-from` or `--update-failed` toast feedback.
 
 ---
 

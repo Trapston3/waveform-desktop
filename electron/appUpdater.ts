@@ -62,6 +62,7 @@ export interface AppUpdateState {
   deltaChangedCount?: number | null;
   deltaRemovedCount?: number | null;
   updatedFromVersion?: string | null;
+  updateFailed?: boolean;
   dismissedThisSession: boolean;
   progress: AppUpdateProgress | null;
   error: string | null;
@@ -113,8 +114,10 @@ export interface AppUpdaterControllerOptions {
   fetchFn?: typeof fetch;
   currentVersion: string;
   updatedFromVersion?: string | null;
+  updateFailed?: boolean;
   isPortable?: boolean;
   tempDir?: string;
+  updaterDataDir?: string;
   installDir?: string;
   relaunchExePath?: string;
   pid?: number;
@@ -123,7 +126,7 @@ export interface AppUpdaterControllerOptions {
     command: string,
     args: readonly string[],
     options: Record<string, any>
-  ) => Pick<ChildProcess, 'unref'> | ChildProcess;
+  ) => Pick<ChildProcess, 'unref' | 'pid'> | ChildProcess | { pid?: number; unref?: () => void };
   quitFn?: () => void;
   openExternalFn?: (url: string) => Promise<void> | void;
   onStateChange?: (state: AppUpdateState) => void;
@@ -480,6 +483,61 @@ export function planDeltaUpdate(
   };
 }
 
+export function resolveUpdaterDataDir(overrideDir?: string): string {
+  if (overrideDir && overrideDir.trim()) {
+    return overrideDir.trim();
+  }
+  const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+  return path.join(localAppData, 'WaveForm');
+}
+
+export interface DetachedPowerShellSpawnSpec {
+  command: string;
+  args: string[];
+  options: {
+    detached: true;
+    stdio: 'ignore';
+    windowsHide: true;
+    windowsVerbatimArguments: true;
+  };
+}
+
+/**
+ * Launches powershell.exe via `cmd.exe /d /c start "" /min` so Windows allocates a fresh
+ * console/process outside Electron's Job Object before Electron exits.
+ */
+export function buildDetachedPowerShellSpawnSpec(
+  scriptPath: string,
+  extraArgs: readonly string[] = []
+): DetachedPowerShellSpawnSpec {
+  return {
+    command: 'cmd.exe',
+    args: [
+      '/d',
+      '/c',
+      'start',
+      '""',
+      '/min',
+      'powershell.exe',
+      '-NoProfile',
+      '-NonInteractive',
+      '-ExecutionPolicy',
+      'Bypass',
+      '-WindowStyle',
+      'Hidden',
+      '-File',
+      `"${scriptPath}"`,
+      ...extraArgs,
+    ],
+    options: {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+      windowsVerbatimArguments: true,
+    },
+  };
+}
+
 export interface DirectPatchScriptOptions {
   targetPid: number;
   installDir: string;
@@ -488,14 +546,15 @@ export interface DirectPatchScriptOptions {
   relaunchExePath: string;
   targetVersion: string;
   fromVersion?: string;
+  logFilePath?: string;
   changedFiles: readonly string[];
   removedFiles: readonly string[];
 }
 
 /**
- * Generates an atomic PowerShell patch applier with UAC elevation fallback, logging, full install-dir
- * child process cleanup, 12x retry copy/remove with backup & rollback, Registry DisplayVersion sync,
- * and detached relaunch with `--updated-from`.
+ * Generates an atomic PowerShell patch applier with line-1 logging, UAC elevation fallback,
+ * full install-dir process cleanup, 12x retry copy/remove with backup & rollback, Registry
+ * DisplayVersion sync, and guaranteed try/finally relaunch (`--updated-from` or `--update-failed`).
  */
 export function buildDirectPatchApplierScript(opts: DirectPatchScriptOptions): string {
   const safeChanged = opts.changedFiles.map((f) => normalizeWinManifestRelPath(f));
@@ -505,24 +564,33 @@ export function buildDirectPatchApplierScript(opts: DirectPatchScriptOptions): s
 
   const changedLiteral = filesToCopy.map((f) => `  ${psSingleQuote(f)}`).join(',\n');
   const removedLiteral = safeRemoved.map((f) => `  ${psSingleQuote(f)}`).join(',\n');
+  const logAssignment = opts.logFilePath
+    ? `$LogFile = ${psSingleQuote(opts.logFilePath)}`
+    : [
+        '$localApp = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { Join-Path $env:USERPROFILE "AppData\\Local" }',
+        '$LogFile = Join-Path (Join-Path $localApp "WaveForm") "updater.log"',
+      ].join('\n');
 
   return [
-    'param([switch]$Elevated)',
-    '$ErrorActionPreference = "Stop"',
+    'param([switch]$Elevated, [switch]$NoRelaunch)',
     `$TargetPid = ${Math.max(0, Math.floor(opts.targetPid || 0))}`,
     `$InstallDir = ${psSingleQuote(opts.installDir)}`,
     `$StagingDir = ${psSingleQuote(opts.stagingDir)}`,
     `$UpdateDir = ${psSingleQuote(opts.updateDir)}`,
-    `$BackupDir = Join-Path $UpdateDir "backup"`,
+    '$BackupDir = Join-Path $UpdateDir "backup"',
     `$RelaunchExe = ${psSingleQuote(opts.relaunchExePath)}`,
     `$TargetVersion = ${psSingleQuote(opts.targetVersion)}`,
     `$FromVersion = ${psSingleQuote(opts.fromVersion || '')}`,
-    '$LogDir = Join-Path $env:LOCALAPPDATA "WaveForm"',
-    'New-Item -ItemType Directory -Force -Path $LogDir | Out-Null',
-    '$LogFile = Join-Path $LogDir "updater.log"',
+    logAssignment,
+    'try {',
+    '  $logParent = [System.IO.Path]::GetDirectoryName($LogFile)',
+    '  if ($logParent) { [System.IO.Directory]::CreateDirectory($logParent) | Out-Null }',
+    '  [System.IO.File]::AppendAllText($LogFile, "$(Get-Date -Format o) [START] targetVersion=$TargetVersion fromVersion=$FromVersion targetPid=$TargetPid installDir=$InstallDir stagingDir=$StagingDir elevated=$Elevated noRelaunch=$NoRelaunch`r`n")',
+    '} catch {}',
+    '$ErrorActionPreference = "Stop"',
     'function Write-Log([string]$msg) {',
-    '  $line = "$(Get-Date -Format o) $msg"',
-    '  try { Add-Content -LiteralPath $LogFile -Value $line -ErrorAction SilentlyContinue } catch {}',
+    '  $line = "$(Get-Date -Format o) $msg`r`n"',
+    '  try { [System.IO.File]::AppendAllText($LogFile, $line) } catch {}',
     '}',
     '$ChangedFiles = @(\n' + changedLiteral + '\n)',
     '$RemovedFiles = @(\n' + removedLiteral + '\n)',
@@ -538,26 +606,43 @@ export function buildDirectPatchApplierScript(opts: DirectPatchScriptOptions): s
     '  } catch { $canWrite = $false }',
     '  if (-not $canWrite) {',
     '    Write-Log "InstallDir not writable; requesting UAC elevation"',
-    '    Start-Process -FilePath "powershell.exe" -Verb RunAs -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", $PSCommandPath, "-Elevated")',
+    '    $elevArgs = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", "`"$PSCommandPath`"", "-Elevated")',
+    '    if ($NoRelaunch) { $elevArgs += "-NoRelaunch" }',
+    '    Start-Process -FilePath "powershell.exe" -Verb RunAs -ArgumentList $elevArgs',
     '    exit 0',
     '  }',
     '}',
     '',
     '$normInstallDir = $InstallDir.TrimEnd("\\").ToLowerInvariant()',
-    'for ($i = 0; $i -lt 24; $i++) {',
+    'for ($i = 0; $i -lt 16; $i++) {',
     '  $mainAlive = $false',
-    '  if ($TargetPid -gt 0) { $mainAlive = $null -ne (Get-Process -Id $TargetPid -ErrorAction SilentlyContinue) }',
-    '  $dirProcs = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { try { $_.Path -and $_.Path.ToLowerInvariant().StartsWith($normInstallDir + "\\") } catch { $false } })',
+    '  if ($TargetPid -gt 0 -and $TargetPid -ne $PID) { $mainAlive = $null -ne (Get-Process -Id $TargetPid -ErrorAction SilentlyContinue) }',
+    '  $dirProcs = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $PID -and $(try { $_.Path -and $_.Path.ToLowerInvariant().StartsWith($normInstallDir + "\\") } catch { $false }) })',
     '  if (-not $mainAlive -and $dirProcs.Count -eq 0) { break }',
     '  Start-Sleep -Milliseconds 250',
     '}',
-    '$lingering = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { try { $_.Path -and $_.Path.ToLowerInvariant().StartsWith($normInstallDir + "\\") } catch { $false } })',
+    '$lingering = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $PID -and $(try { $_.Path -and $_.Path.ToLowerInvariant().StartsWith($normInstallDir + "\\") } catch { $false }) })',
+    '$stoppedAny = $false',
     'foreach ($lp in $lingering) {',
-    '  try { Stop-Process -Id $lp.Id -Force -ErrorAction SilentlyContinue; Write-Log "Stopped lingering process $($lp.ProcessName) ($($lp.Id))" } catch {}',
+    '  try {',
+    '    Stop-Process -Id $lp.Id -Force -ErrorAction SilentlyContinue',
+    '    Write-Log "Stopped lingering process $($lp.ProcessName) ($($lp.Id))"',
+    '    $stoppedAny = $true',
+    '  } catch {}',
     '}',
-    'Start-Sleep -Milliseconds 350',
+    'if ($TargetPid -gt 0 -and $TargetPid -ne $PID) {',
+    '  $leftoverMain = Get-Process -Id $TargetPid -ErrorAction SilentlyContinue',
+    '  if ($leftoverMain) {',
+    '    try {',
+    '      Stop-Process -Id $TargetPid -Force -ErrorAction SilentlyContinue',
+    '      Write-Log "Stopped lingering target PID $TargetPid"',
+    '      $stoppedAny = $true',
+    '    } catch {}',
+    '  }',
+    '}',
+    'if ($stoppedAny) { Start-Sleep -Milliseconds 350 }',
     '',
-    'New-Item -ItemType Directory -Force -Path $BackupDir | Out-Null',
+    '[System.IO.Directory]::CreateDirectory($BackupDir) | Out-Null',
     '$BackedUp = @()',
     '$CreatedNew = @()',
     '',
@@ -585,6 +670,8 @@ export function buildDirectPatchApplierScript(opts: DirectPatchScriptOptions): s
     '  }',
     '}',
     '',
+    '$patchSucceeded = $false',
+    '$relaunchArgs = @("--update-failed")',
     'try {',
     '  foreach ($rel in $ChangedFiles) {',
     '    if ([string]::IsNullOrWhiteSpace($rel)) { continue }',
@@ -592,11 +679,11 @@ export function buildDirectPatchApplierScript(opts: DirectPatchScriptOptions): s
     '    $dst = Join-Path $InstallDir $rel',
     '    if (-not (Test-Path -LiteralPath $src)) { continue }',
     '    $dstParent = Split-Path -Parent $dst',
-    '    if (-not (Test-Path -LiteralPath $dstParent)) { New-Item -ItemType Directory -Force -Path $dstParent | Out-Null }',
+    '    if ($dstParent -and -not (Test-Path -LiteralPath $dstParent)) { [System.IO.Directory]::CreateDirectory($dstParent) | Out-Null }',
     '    if (Test-Path -LiteralPath $dst) {',
     '      $bak = Join-Path $BackupDir $rel',
     '      $bakParent = Split-Path -Parent $bak',
-    '      if (-not (Test-Path -LiteralPath $bakParent)) { New-Item -ItemType Directory -Force -Path $bakParent | Out-Null }',
+    '      if ($bakParent -and -not (Test-Path -LiteralPath $bakParent)) { [System.IO.Directory]::CreateDirectory($bakParent) | Out-Null }',
     '      Copy-WithRetry $dst $bak',
     '      $BackedUp += $rel',
     '    } else {',
@@ -611,7 +698,7 @@ export function buildDirectPatchApplierScript(opts: DirectPatchScriptOptions): s
     '    if (Test-Path -LiteralPath $dst) {',
     '      $bak = Join-Path $BackupDir $rel',
     '      $bakParent = Split-Path -Parent $bak',
-    '      if (-not (Test-Path -LiteralPath $bakParent)) { New-Item -ItemType Directory -Force -Path $bakParent | Out-Null }',
+    '      if ($bakParent -and -not (Test-Path -LiteralPath $bakParent)) { [System.IO.Directory]::CreateDirectory($bakParent) | Out-Null }',
     '      Copy-WithRetry $dst $bak',
     '      $BackedUp += $rel',
     '      Remove-WithRetry $dst',
@@ -629,8 +716,11 @@ export function buildDirectPatchApplierScript(opts: DirectPatchScriptOptions): s
     '      Set-ItemProperty -LiteralPath $_.PSPath -Name "DisplayVersion" -Value $TargetVersion -ErrorAction SilentlyContinue',
     '    }',
     '  }',
+    '  $patchSucceeded = $true',
+    '  $relaunchArgs = if (-not [string]::IsNullOrWhiteSpace($FromVersion)) { @("--updated-from=$FromVersion") } else { @() }',
+    '  Write-Log "[COMPLETE] Direct patch to v$TargetVersion succeeded"',
     '} catch {',
-    '  Write-Log "Patch failed: $($_.Exception.Message); rolling back"',
+    '  Write-Log "[ERROR] Patch failed: $($_.Exception.ToString()); rolling back"',
     '  foreach ($rel in $CreatedNew) {',
     '    $dst = Join-Path $InstallDir $rel',
     '    if (Test-Path -LiteralPath $dst) { Remove-Item -LiteralPath $dst -Force -ErrorAction SilentlyContinue }',
@@ -640,20 +730,89 @@ export function buildDirectPatchApplierScript(opts: DirectPatchScriptOptions): s
     '    $dst = Join-Path $InstallDir $rel',
     '    if (Test-Path -LiteralPath $bak) { Copy-Item -LiteralPath $bak -Destination $dst -Force -ErrorAction SilentlyContinue }',
     '  }',
+    '  $relaunchArgs = @("--update-failed")',
     '  try { Remove-Item -LiteralPath $UpdateDir -Recurse -Force -ErrorAction SilentlyContinue } catch {}',
-    '  if (Test-Path -LiteralPath $RelaunchExe) { Start-Process -FilePath $RelaunchExe }',
-    '  exit 1',
-    '}',
-    '',
-    'Write-Log "Direct patch succeeded; relaunching $RelaunchExe"',
-    'try { Remove-Item -LiteralPath $UpdateDir -Recurse -Force -ErrorAction SilentlyContinue } catch {}',
-    'if (Test-Path -LiteralPath $RelaunchExe) {',
-    '  if (-not [string]::IsNullOrWhiteSpace($FromVersion)) {',
-    '    Start-Process -FilePath $RelaunchExe -ArgumentList @("--updated-from=$FromVersion")',
+    '} finally {',
+    '  if ($patchSucceeded) {',
+    '    try { Remove-Item -LiteralPath $UpdateDir -Recurse -Force -ErrorAction SilentlyContinue } catch {}',
+    '  }',
+    '  if (-not $NoRelaunch -and (Test-Path -LiteralPath $RelaunchExe)) {',
+    '    Write-Log "[RELAUNCH] Starting $RelaunchExe $($relaunchArgs -join \' \')"',
+    '    if ($relaunchArgs.Count -gt 0) {',
+    '      Start-Process -FilePath $RelaunchExe -ArgumentList $relaunchArgs -WorkingDirectory $InstallDir',
+    '    } else {',
+    '      Start-Process -FilePath $RelaunchExe -WorkingDirectory $InstallDir',
+    '    }',
     '  } else {',
-    '    Start-Process -FilePath $RelaunchExe',
+    '    Write-Log "[RELAUNCH] Skipped (NoRelaunch=$NoRelaunch)"',
     '  }',
     '}',
+    'if (-not $patchSucceeded) { exit 1 }',
+    '',
+  ].join('\n');
+}
+
+function buildFullInstallerApplierScript(opts: {
+  targetPid: number;
+  installerPath: string;
+  installDir: string;
+  updateDir: string;
+  relaunchExePath: string;
+  targetVersion: string;
+  fromVersion?: string;
+  logFilePath: string;
+}): string {
+  return [
+    'param([switch]$NoRelaunch)',
+    `$TargetPid = ${Math.max(0, Math.floor(opts.targetPid || 0))}`,
+    `$InstallerPath = ${psSingleQuote(opts.installerPath)}`,
+    `$InstallDir = ${psSingleQuote(opts.installDir)}`,
+    `$UpdateDir = ${psSingleQuote(opts.updateDir)}`,
+    `$RelaunchExe = ${psSingleQuote(opts.relaunchExePath)}`,
+    `$TargetVersion = ${psSingleQuote(opts.targetVersion)}`,
+    `$FromVersion = ${psSingleQuote(opts.fromVersion || '')}`,
+    `$LogFile = ${psSingleQuote(opts.logFilePath)}`,
+    'try {',
+    '  $logParent = [System.IO.Path]::GetDirectoryName($LogFile)',
+    '  if ($logParent) { [System.IO.Directory]::CreateDirectory($logParent) | Out-Null }',
+    '  [System.IO.File]::AppendAllText($LogFile, "$(Get-Date -Format o) [START] fullInstaller targetVersion=$TargetVersion fromVersion=$FromVersion targetPid=$TargetPid installer=$InstallerPath`r`n")',
+    '} catch {}',
+    '$ErrorActionPreference = "Stop"',
+    'function Write-Log([string]$msg) {',
+    '  try { [System.IO.File]::AppendAllText($LogFile, "$(Get-Date -Format o) $msg`r`n") } catch {}',
+    '}',
+    'for ($i = 0; $i -lt 16; $i++) {',
+    '  $mainAlive = $false',
+    '  if ($TargetPid -gt 0 -and $TargetPid -ne $PID) { $mainAlive = $null -ne (Get-Process -Id $TargetPid -ErrorAction SilentlyContinue) }',
+    '  if (-not $mainAlive) { break }',
+    '  Start-Sleep -Milliseconds 250',
+    '}',
+    '$installOk = $false',
+    '$relaunchArgs = @("--update-failed")',
+    'try {',
+    '  $proc = Start-Process -FilePath $InstallerPath -ArgumentList \'/S\' -Wait -PassThru',
+    '  if ($proc -and $proc.ExitCode -eq 0) {',
+    '    $installOk = $true',
+    '    $relaunchArgs = if (-not [string]::IsNullOrWhiteSpace($FromVersion)) { @("--updated-from=$FromVersion") } else { @() }',
+    '    Write-Log "[COMPLETE] Installer exited 0 for v$TargetVersion"',
+    '  } else {',
+    '    $code = if ($proc) { $proc.ExitCode } else { -1 }',
+    '    Write-Log "[ERROR] Installer failed with exit code $code"',
+    '  }',
+    '} catch {',
+    '  Write-Log "[ERROR] Installer exception: $($_.Exception.ToString())"',
+    '} finally {',
+    '  try { Remove-Item -LiteralPath $UpdateDir -Recurse -Force -ErrorAction SilentlyContinue } catch {}',
+    '  if (-not $NoRelaunch -and (Test-Path -LiteralPath $RelaunchExe)) {',
+    '    Write-Log "[RELAUNCH] Starting $RelaunchExe $($relaunchArgs -join \' \')"',
+    '    if ($relaunchArgs.Count -gt 0) {',
+    '      Start-Process -FilePath $RelaunchExe -ArgumentList $relaunchArgs -WorkingDirectory $InstallDir',
+    '    } else {',
+    '      Start-Process -FilePath $RelaunchExe -WorkingDirectory $InstallDir',
+    '    }',
+    '  }',
+    '}',
+    'if (-not $installOk) { exit 1 }',
     '',
   ].join('\n');
 }
@@ -808,6 +967,8 @@ export function createAppUpdaterController(options: AppUpdaterControllerOptions)
   const localElectronVersion = resolvedInfo.electronVersion;
   const isPortable = options.isPortable ?? Boolean(process.env.PORTABLE_EXECUTABLE_FILE);
   const tempDir = options.tempDir ?? os.tmpdir();
+  const updaterDataDir = resolveUpdaterDataDir(options.updaterDataDir);
+  const logFilePath = path.join(updaterDataDir, 'updater.log');
   const relaunchExePath = options.relaunchExePath ?? path.join(installDir, 'WaveForm.exe');
   const targetPid = options.pid ?? process.pid;
   const spawnFn = options.spawnFn ?? spawn;
@@ -844,7 +1005,7 @@ export function createAppUpdaterController(options: AppUpdaterControllerOptions)
   const openExternalFn = options.openExternalFn ?? (() => {});
   const githubRepo = options.githubRepo ?? DEFAULT_GITHUB_REPO;
   const checkTimeoutMs = options.checkTimeoutMs ?? DEFAULT_CHECK_TIMEOUT_MS;
-  const quitDelayMs = options.quitDelayMs ?? 250;
+  const quitDelayMs = options.quitDelayMs ?? 300;
 
   let installerUrl: string | null = null;
   let patchUrl: string | null = null;
@@ -868,6 +1029,7 @@ export function createAppUpdaterController(options: AppUpdaterControllerOptions)
     deltaChangedCount: null,
     deltaRemovedCount: null,
     updatedFromVersion: options.updatedFromVersion ?? null,
+    updateFailed: Boolean(options.updateFailed),
     dismissedThisSession: false,
     progress: null,
     error: null,
@@ -1270,31 +1432,20 @@ export function createAppUpdaterController(options: AppUpdaterControllerOptions)
           relaunchExePath,
           targetVersion: state.latestVersion || currentVersion,
           fromVersion: currentVersion,
+          logFilePath,
           changedFiles: plannedDelta.changedFiles,
           removedFiles: plannedDelta.removedFiles,
         });
-        const scriptPath = path.join(updateDir, 'apply-patch.ps1');
-        await rawFs.promises.writeFile(scriptPath, scriptText, 'utf-8');
+        await rawFs.promises.mkdir(updaterDataDir, { recursive: true });
+        const scriptPath = path.join(updaterDataDir, 'apply-patch.ps1');
+        await rawFs.promises.writeFile(scriptPath, `\uFEFF${scriptText}`, 'utf-8');
 
-        const child = spawnFn(
-          'powershell.exe',
-          [
-            '-NoProfile',
-            '-NonInteractive',
-            '-ExecutionPolicy',
-            'Bypass',
-            '-WindowStyle',
-            'Hidden',
-            '-File',
-            scriptPath,
-          ],
-          {
-            detached: true,
-            stdio: 'ignore',
-            windowsHide: true,
-          }
-        );
-        child?.unref?.();
+        const spawnSpec = buildDetachedPowerShellSpawnSpec(scriptPath);
+        const child = spawnFn(spawnSpec.command, spawnSpec.args, spawnSpec.options);
+        if (!child || typeof (child as { pid?: unknown }).pid !== 'number' || (child as { pid: number }).pid <= 0) {
+          throw new Error('Failed to spawn detached patcher process (no valid PID).');
+        }
+        child.unref?.();
 
         const quitTimer = setTimeout(() => {
           quitFn();
@@ -1310,32 +1461,26 @@ export function createAppUpdaterController(options: AppUpdaterControllerOptions)
         error: null,
       });
 
-      const psCommand = [
-        'Start-Sleep -Milliseconds 800',
-        `$proc = Start-Process -FilePath ${psSingleQuote(destPath)} -ArgumentList '/S' -Wait -PassThru`,
-        `if ($proc -and $proc.ExitCode -eq 0 -and (Test-Path -LiteralPath ${psSingleQuote(relaunchExePath)})) { Start-Process -FilePath ${psSingleQuote(relaunchExePath)} }`,
-      ].join('; ');
+      const installerScriptText = buildFullInstallerApplierScript({
+        targetPid,
+        installerPath: destPath,
+        installDir,
+        updateDir,
+        relaunchExePath,
+        targetVersion: state.latestVersion || currentVersion,
+        fromVersion: currentVersion,
+        logFilePath,
+      });
+      await rawFs.promises.mkdir(updaterDataDir, { recursive: true });
+      const installerScriptPath = path.join(updaterDataDir, 'apply-installer.ps1');
+      await rawFs.promises.writeFile(installerScriptPath, `\uFEFF${installerScriptText}`, 'utf-8');
 
-      const child = spawnFn(
-        'powershell.exe',
-        [
-          '-NoProfile',
-          '-NonInteractive',
-          '-ExecutionPolicy',
-          'Bypass',
-          '-WindowStyle',
-          'Hidden',
-          '-Command',
-          psCommand,
-        ],
-        {
-          detached: true,
-          stdio: 'ignore',
-          windowsHide: true,
-        }
-      );
-
-      child?.unref?.();
+      const spawnSpec = buildDetachedPowerShellSpawnSpec(installerScriptPath);
+      const child = spawnFn(spawnSpec.command, spawnSpec.args, spawnSpec.options);
+      if (!child || typeof (child as { pid?: unknown }).pid !== 'number' || (child as { pid: number }).pid <= 0) {
+        throw new Error('Failed to spawn detached installer process (no valid PID).');
+      }
+      child.unref?.();
 
       const quitTimer = setTimeout(() => {
         quitFn();
@@ -1385,6 +1530,7 @@ export interface InitAppUpdaterIpcDeps {
   app: {
     getVersion?: () => string;
     quit?: () => void;
+    exit?: (exitCode?: number) => void;
     once?: (event: string, listener: (...args: any[]) => void) => void;
   };
   shell: {
@@ -1401,6 +1547,7 @@ export interface InitAppUpdaterIpcDeps {
   } | null;
   fetchFn?: typeof fetch;
   tempDir?: string;
+  updaterDataDir?: string;
   installDir?: string;
 }
 
@@ -1411,6 +1558,7 @@ export function initAppUpdaterIpc({
   getMainWindow,
   fetchFn,
   tempDir,
+  updaterDataDir,
   installDir,
 }: InitAppUpdaterIpcDeps) {
   const resolvedInstallDir = installDir ?? path.dirname(process.execPath);
@@ -1422,14 +1570,25 @@ export function initAppUpdaterIpc({
   const updatedFromVersion = updatedFromArg
     ? updatedFromArg.slice('--updated-from='.length).trim() || null
     : null;
+  const updateFailed = process.argv.some(
+    (arg) => arg === '--update-failed' || arg.startsWith('--update-failed=')
+  );
 
   const controller = createAppUpdaterController({
     currentVersion,
     updatedFromVersion,
+    updateFailed,
     fetchFn,
     tempDir,
+    updaterDataDir,
     installDir: resolvedInstallDir,
-    quitFn: () => app.quit?.(),
+    quitFn: () => {
+      if (typeof app.exit === 'function') {
+        app.exit(0);
+      } else {
+        app.quit?.();
+      }
+    },
     openExternalFn: (url) => shell.openExternal(url),
     onStateChange: (nextState) => {
       const win = getMainWindow();

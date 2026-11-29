@@ -1,12 +1,12 @@
 {
-  "version": "1.3.5",
+  "version": "1.3.6",
   "description": "Apple Music-inspired Liquid Glass desktop music player with 14 60fps WebGL2/Canvas2D lyric visualizers, 10-band AutoEQ DSP, local lossless metadata scanner, and YouTube Music SABR streaming.",
   "homepage": "https://github.com/trapston3/waveform-desktop",
   "license": "MIT",
   "architecture": {
     "64bit": {
-      "url": "https://github.com/trapston3/waveform-desktop/releases/download/v1.3.5/WaveForm-Portable-1.3.5.exe#/WaveForm.exe",
-      "hash": "6b514e7a0544ffe3d1a7da1183979beb84d14153f9b70cbb608f0e8e629d0c90"
+      "url": "https://github.com/trapston3/waveform-desktop/releases/download/v1.3.6/WaveForm-Portable-1.3.6.exe#/WaveForm.exe",
+      "hash": "1e27289c724ba525902108ed6fd3cd2be11ca6668cffdf343db7257543b243bb"
     }
   },
   "bin": "WaveForm.exe",

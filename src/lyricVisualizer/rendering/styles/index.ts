@@ -13,7 +13,7 @@ export {
 } from './iosTextingMotion';
 export { CodeEditorKineticStyle } from './codeEditorKinetic';
 export { MotionGeometryStyle } from './motionGeometry';
-export { SolariSplitFlapStyle } from './solariSplitFlap';
-export { StudioDawTimelineStyle } from './studioDawTimeline';
+export { SolariSplitFlapStyle, packFlapWordsWholeBoundary, type FlapWordSlice } from './solariSplitFlap';
+export { StudioDawTimelineStyle, resolveDawClipLane } from './studioDawTimeline';
 export * from './iosTextingMotion';
 export * from './codeEditorKinetic';

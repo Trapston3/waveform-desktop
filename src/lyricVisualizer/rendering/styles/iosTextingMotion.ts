@@ -132,30 +132,30 @@ function isParentheticalLine(text: string): boolean {
   return (t.startsWith('(') && t.endsWith(')')) || /\([^)]{2,}\)/.test(t);
 }
 
-// Authentic iOS Tapback spring: scale 0 -> 1.32 -> 0.92 -> 1.0
+// Authentic iOS Tapback spring: scale 0 -> 1.24 -> 0.94 -> 1.0
 function tapbackSpringScale(t: number): number {
   const p = clamp01(t);
   if (p >= 1) return 1.0;
   if (p < 0.34) {
     const u = p / 0.34;
-    return 1.32 * (1 - (1 - u) * (1 - u) * (1 - u));
+    return 1.24 * (1 - (1 - u) * (1 - u) * (1 - u));
   }
   if (p < 0.68) {
     const u = (p - 0.34) / 0.34;
-    return 1.32 - 0.4 * (0.5 - 0.5 * Math.cos(u * Math.PI));
+    return 1.24 - 0.3 * (0.5 - 0.5 * Math.cos(u * Math.PI));
   }
   const u = (p - 0.68) / 0.32;
-  return 0.92 + 0.08 * (0.5 - 0.5 * Math.cos(u * Math.PI));
+  return 0.94 + 0.06 * (0.5 - 0.5 * Math.cos(u * Math.PI));
 }
 
-// Authentic iOS Tapback rotation: -16deg -> +6deg -> 0deg (radians)
+// Crisp iOS Tapback rotation: -6deg -> +2deg -> 0deg (radians)
 function tapbackSpringRotRad(t: number): number {
   const p = clamp01(t);
   if (p >= 1) return 0;
   const deg =
     p < 0.55
-      ? -16 + 22 * (0.5 - 0.5 * Math.cos((p / 0.55) * Math.PI))
-      : 6 * (1 - (p - 0.55) / 0.45);
+      ? -6 + 8 * (0.5 - 0.5 * Math.cos((p / 0.55) * Math.PI))
+      : 2 * (1 - (p - 0.55) / 0.45);
   return (deg * Math.PI) / 180;
 }
 
@@ -177,7 +177,7 @@ function formatDurationClock(seconds: number): string {
 function getTurnArrowGlyph(turn?: 'straight' | 'left' | 'right'): string {
   if (turn === 'left') return '↰';
   if (turn === 'right') return '↱';
-  return '↳';
+  return '↑';
 }
 
 function formatRemainingEta(seconds: number): string {
@@ -547,6 +547,19 @@ export class IosTextingMotionStyle implements ILyricVisualStyle {
       }
 
       const emojiSuffixSpace = inlineEmoji ? Math.round(layout.fontSizePx * 1.15) : 0;
+      const hasTopTapback = presentationMode === 'tapback' && Boolean(tapback);
+      const tapbackClearance =
+        bIdx > 0 && !timestamps[bIdx]
+          ? hasTopTapback
+            ? isGroupClusterStart
+              ? 24
+              : 14
+            : isGroupClusterStart
+            ? 12
+            : 0
+          : 0;
+      cursorY += tapbackClearance;
+
       const bubbleW = Math.min(
         maxBubbleW,
         Math.max(minBubbleW, measured.width + padX * 2 + emojiSuffixSpace, secondaryW + padX * 2)
@@ -581,7 +594,7 @@ export class IosTextingMotionStyle implements ILyricVisualStyle {
         centerY: cursorY + rowTotalH * 0.5,
       };
 
-      const nextSpacing = showTail ? 18 : 6;
+      const nextSpacing = showTail ? 18 : 8;
       cursorY += rowTotalH + nextSpacing;
     }
 
@@ -668,9 +681,9 @@ export class IosTextingMotionStyle implements ILyricVisualStyle {
     motionScale: number
   ): void {
     const pillW = 32;
-    const pillH = 28;
+    const pillH = 26;
     const tapX = side === 'right' ? bx - 10 : bx + bubbleW - 22;
-    const tapY = by - 13;
+    const tapY = by - 11;
     const cx = tapX + pillW * 0.5;
     const cy = tapY + pillH * 0.5;
 
@@ -1422,8 +1435,35 @@ export class IosTextingMotionStyle implements ILyricVisualStyle {
       frame.didSeekThisFrame
     );
 
-    const isDay = env.timeOfDay === 'day';
-    const isSunset = env.timeOfDay === 'sunset';
+    const transP =
+      typeof env.transitionProgress === 'number' && Number.isFinite(env.transitionProgress)
+        ? clamp01(env.transitionProgress)
+        : 1.0;
+    const prevTod = env.previousTimeOfDay ?? env.timeOfDay;
+    const curTod = env.timeOfDay;
+    const dayW = (prevTod === 'day' ? 1 - transP : 0) + (curTod === 'day' ? transP : 0);
+    const sunsetW = (prevTod === 'sunset' ? 1 - transP : 0) + (curTod === 'sunset' ? transP : 0);
+    const nightW = Math.max(0, 1 - dayW - sunsetW);
+
+    const cardR = Math.round(26 * nightW + 36 * sunsetW + 34 * dayW);
+    const cardG = Math.round(30 * nightW + 28 * sunsetW + 38 * dayW);
+    const cardB = Math.round(36 * nightW + 44 * sunsetW + 44 * dayW);
+    const cardAlpha = (0.88 * nightW + 0.89 * sunsetW + 0.90 * dayW).toFixed(3);
+    const cardFillCss = `rgba(${cardR}, ${cardG}, ${cardB}, ${cardAlpha})`;
+    const cardBorderCss = `rgba(${Math.round(255 * nightW + 253 * sunsetW + 255 * dayW)}, ${Math.round(
+      255 * nightW + 186 * sunsetW + 255 * dayW
+    )}, ${Math.round(255 * nightW + 116 * sunsetW + 255 * dayW)}, ${(
+      0.16 * nightW +
+      0.24 * sunsetW +
+      0.16 * dayW
+    ).toFixed(3)})`;
+
+    const isPortrait = focalWidth < height * 0.85;
+    const hudScale = isPortrait
+      ? Math.max(0.92, Math.min(1.18, focalWidth / 460))
+      : 1.0;
+    const padOuter = isPortrait ? Math.round(16 * hudScale) : 24;
+
     const bpmVal =
       typeof frame.audio.estimatedBpm === 'number' &&
       Number.isFinite(frame.audio.estimatedBpm) &&
@@ -1442,17 +1482,20 @@ export class IosTextingMotionStyle implements ILyricVisualStyle {
         ? 0.65
         : 0.0;
 
-    // 1. Top-Right Speed Limit Sign — biome speed limit (35 Cityscape / 65 Highway / 45 Countryside), clear of top-right controls (top >= 72px)
+    // 1. Top-Right Speed Limit Sign — biome speed limit (35 Cityscape / 65 Highway / 45 Countryside)
     const speedLimitLabel =
       env.biome === 'highway' ? '65' : env.biome === 'countryside' ? '45' : '35';
-    const signW = 56;
-    const signH = 72;
-    const signX = focalLeft + focalWidth - signW - 20;
-    const signY = 74;
+    const signW = Math.round(56 * hudScale);
+    const signH = Math.round(72 * hudScale);
+    const signX = focalLeft + focalWidth - signW - padOuter;
+    const signY = isPortrait ? padOuter : 74;
 
     ctx.save();
-    drawRoundedRectPath(ctx, signX, signY, signW, signH, 9);
-    ctx.fillStyle = isSunset ? '#fffdf7' : '#ffffff';
+    drawRoundedRectPath(ctx, signX, signY, signW, signH, Math.round(9 * hudScale));
+    const signBgR = Math.round(255 * (1 - sunsetW) + 255 * sunsetW);
+    const signBgG = Math.round(255 * (1 - sunsetW) + 253 * sunsetW);
+    const signBgB = Math.round(255 * (1 - sunsetW) + 247 * sunsetW);
+    ctx.fillStyle = `rgb(${signBgR}, ${signBgG}, ${signBgB})`;
     ctx.shadowColor = 'rgba(0, 0, 0, 0.36)';
     ctx.shadowBlur = 12;
     ctx.fill();
@@ -1461,7 +1504,7 @@ export class IosTextingMotionStyle implements ILyricVisualStyle {
     ctx.lineWidth = 2.2;
     ctx.stroke();
 
-    drawRoundedRectPath(ctx, signX + 3, signY + 3, signW - 6, signH - 6, 6);
+    drawRoundedRectPath(ctx, signX + 3, signY + 3, signW - 6, signH - 6, Math.round(6 * hudScale));
     ctx.strokeStyle = '#0f172a';
     ctx.lineWidth = 1.2;
     ctx.stroke();
@@ -1469,24 +1512,24 @@ export class IosTextingMotionStyle implements ILyricVisualStyle {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = '#0f172a';
-    ctx.font = `800 9.5px ${IOS_FONT_STACK}`;
-    ctx.fillText('SPEED', signX + signW * 0.5, signY + 15);
-    ctx.fillText('LIMIT', signX + signW * 0.5, signY + 26);
-    ctx.font = `800 26px ${IOS_FONT_STACK}`;
-    ctx.fillText(speedLimitLabel, signX + signW * 0.5, signY + 51);
+    ctx.font = `800 ${Math.round(9.5 * hudScale)}px ${IOS_FONT_STACK}`;
+    ctx.fillText('SPEED', signX + signW * 0.5, signY + Math.round(15 * hudScale));
+    ctx.fillText('LIMIT', signX + signW * 0.5, signY + Math.round(26 * hudScale));
+    ctx.font = `800 ${Math.round(26 * hudScale)}px ${IOS_FONT_STACK}`;
+    ctx.fillText(speedLimitLabel, signX + signW * 0.5, signY + Math.round(51 * hudScale));
     ctx.restore();
 
-    // 2. 1:1 Apple Maps / CarPlay Turn-by-Turn Hero Card (top-left inside contentInsetLeft + 24px)
-    const maxCardW = Math.max(240, focalWidth - signW - 64);
-    const cardW = Math.min(468, maxCardW);
-    const cardX = focalLeft + 24;
-    const cardY = 24;
+    // 2. 1:1 Apple Maps / CarPlay Turn-by-Turn Hero Card
+    const maxCardW = Math.max(200, focalWidth - signW - padOuter * 2 - 14);
+    const cardW = isPortrait ? maxCardW : Math.min(468, maxCardW);
+    const cardX = focalLeft + padOuter;
+    const cardY = padOuter;
 
-    const stripH = 40;
-    const subBarH = 30;
-    const bodyPadX = 20;
-    const bodyPadY = 14;
-    const bodyInnerW = Math.max(180, cardW - bodyPadX * 2);
+    const stripH = Math.round(40 * hudScale);
+    const subBarH = Math.round(30 * hudScale);
+    const bodyPadX = Math.round(18 * hudScale);
+    const bodyPadY = Math.round(13 * hudScale);
+    const bodyInnerW = Math.max(150, cardW - bodyPadX * 2);
 
     const hasBubbles = this.bubbles.length > 0 && lyrics !== null && layout !== null;
     const clampedIdx = hasBubbles ? Math.max(0, Math.min(this.bubbles.length - 1, activeIdx)) : -1;
@@ -1497,13 +1540,21 @@ export class IosTextingMotionStyle implements ILyricVisualStyle {
       activeBubble && lyrics ? lyrics.lines[activeBubble.lineIndex] : null;
     const nextBubble =
       clampedIdx >= 0 && clampedIdx + 1 < this.bubbles.length ? this.bubbles[clampedIdx + 1] : null;
+    const explicitNextLine =
+      typeof frame.nextLineIndex === 'number' &&
+      frame.nextLineIndex >= 0 &&
+      lyrics &&
+      layout &&
+      frame.nextLineIndex < layout.lines.length
+        ? layout.lines[frame.nextLineIndex].text
+        : null;
     const nextLineText =
-      nextBubble && layout ? layout.lines[nextBubble.lineIndex].text : null;
+      explicitNextLine ?? (nextBubble && layout ? layout.lines[nextBubble.lineIndex].text : null);
 
     const wordIconsEnabled = frame.wordIconsEnabled !== false;
     const heroFontPx = Math.max(
-      20,
-      Math.min(28, Math.round((layout?.fontSizePx ?? 24) * 1.15))
+      18,
+      Math.min(28, Math.round((layout?.fontSizePx ?? 24) * 1.15 * hudScale))
     );
     const heroLineStep = Math.round(heroFontPx * 1.3);
     const spaceW = Math.round(heroFontPx * 0.32);
@@ -1541,7 +1592,7 @@ export class IosTextingMotionStyle implements ILyricVisualStyle {
       totalHeroLines = Math.max(1, curLine + 1);
     }
 
-    const bodyH = Math.max(58, totalHeroLines * heroLineStep + bodyPadY * 2 - 4);
+    const bodyH = Math.max(Math.round(56 * hudScale), totalHeroLines * heroLineStep + bodyPadY * 2 - 4);
     const totalCardH = stripH + bodyH + subBarH;
 
     if (activeBubble) {
@@ -1549,13 +1600,9 @@ export class IosTextingMotionStyle implements ILyricVisualStyle {
     }
 
     ctx.save();
-    // Outer card shadow + frosted CarPlay charcoal glass container (subtle Sunset/Day/Night contrast)
-    drawRoundedRectPath(ctx, cardX, cardY, cardW, totalCardH, 18);
-    ctx.fillStyle = isDay
-      ? 'rgba(34, 38, 44, 0.90)'
-      : isSunset
-      ? 'rgba(36, 28, 44, 0.89)'
-      : 'rgba(26, 30, 36, 0.88)';
+    // Outer card shadow + frosted CarPlay charcoal glass container (smooth Night/Sunset/Day interpolation)
+    drawRoundedRectPath(ctx, cardX, cardY, cardW, totalCardH, Math.round(18 * hudScale));
+    ctx.fillStyle = cardFillCss;
     ctx.shadowColor = 'rgba(0, 0, 0, 0.44)';
     ctx.shadowBlur = 22;
     ctx.fill();
@@ -1563,24 +1610,36 @@ export class IosTextingMotionStyle implements ILyricVisualStyle {
 
     // Clip interior sections neatly to rounded card
     ctx.save();
-    drawRoundedRectPath(ctx, cardX, cardY, cardW, totalCardH, 18);
+    drawRoundedRectPath(ctx, cardX, cardY, cardW, totalCardH, Math.round(18 * hudScale));
     ctx.clip();
 
-    // 2a. Top Row: Crisp CarPlay Lane-Guidance Arrows (↑ ↑ ↑ ↱ ↱) + Compact Section/Exit Pill
+    // 2a. Top Row: Synced CarPlay Lane-Guidance Arrows + Compact Section/Exit Pill
     const laneCy = cardY + stripH * 0.5 + 1;
-    const turnDir = env.upcomingTurn ?? 'right';
-    const arrowSpacing = 22;
-    const arrowStartX = cardX + 26;
+    const turnDir = env.upcomingTurn ?? 'straight';
+    const arrowSpacing = Math.round(21 * hudScale);
+    const arrowStartX = cardX + Math.round(24 * hudScale);
     const turnScale = 1.0 + beatLift * 0.16;
 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     for (let lane = 0; lane < 5; lane++) {
       const ax = arrowStartX + lane * arrowSpacing;
-      const isLeftLane = turnDir === 'left' && lane <= 1;
-      const isRightOrDefaultTurnLane = turnDir !== 'left' && lane >= 3;
-      const isActiveLane = isLeftLane || isRightOrDefaultTurnLane;
-      const glyph = turnDir === 'left' ? (lane <= 1 ? '↰' : '↑') : lane >= 3 ? '↱' : '↑';
+      const isActiveLane =
+        turnDir === 'left'
+          ? lane <= 1
+          : turnDir === 'right'
+          ? lane >= 3
+          : lane >= 1 && lane <= 3;
+      const glyph =
+        turnDir === 'left'
+          ? lane <= 1
+            ? '↰'
+            : '↑'
+          : turnDir === 'right'
+          ? lane >= 3
+            ? '↱'
+            : '↑'
+          : '↑';
 
       if (isActiveLane) {
         ctx.save();
@@ -1589,12 +1648,12 @@ export class IosTextingMotionStyle implements ILyricVisualStyle {
         ctx.fillStyle = '#ffffff';
         ctx.shadowColor = 'rgba(255, 255, 255, 0.65)';
         ctx.shadowBlur = 5 + beatLift * 8;
-        ctx.font = `800 18px ${IOS_FONT_STACK}`;
+        ctx.font = `800 ${Math.round(18 * hudScale)}px ${IOS_FONT_STACK}`;
         ctx.fillText(glyph, 0, 0);
         ctx.restore();
       } else {
         ctx.fillStyle = `rgba(255, 255, 255, ${(0.36 + beatLift * 0.12).toFixed(2)})`;
-        ctx.font = `700 17px ${IOS_FONT_STACK}`;
+        ctx.font = `700 ${Math.round(17 * hudScale)}px ${IOS_FONT_STACK}`;
         ctx.fillText(glyph, ax, laneCy);
       }
     }
@@ -1608,11 +1667,11 @@ export class IosTextingMotionStyle implements ILyricVisualStyle {
         : clampedIdx >= 0 && clampedIdx % 3 === 1
         ? `Verse ${sectionNum}`
         : `Exit ${exitNumber}`;
-    ctx.font = `700 11px ${IOS_FONT_STACK}`;
-    const badgeW = Math.min(112, Math.max(66, ctx.measureText(badgeLabel).width + 20));
-    const badgeX = cardX + cardW - badgeW - 14;
-    const badgeY = cardY + 9;
-    drawRoundedRectPath(ctx, badgeX, badgeY, badgeW, 22, 8);
+    ctx.font = `700 ${Math.round(11 * hudScale)}px ${IOS_FONT_STACK}`;
+    const badgeW = Math.min(Math.round(108 * hudScale), Math.max(Math.round(62 * hudScale), ctx.measureText(badgeLabel).width + 18));
+    const badgeX = cardX + cardW - badgeW - Math.round(14 * hudScale);
+    const badgeY = cardY + Math.round(9 * hudScale);
+    drawRoundedRectPath(ctx, badgeX, badgeY, badgeW, Math.round(22 * hudScale), 8);
     ctx.fillStyle = 'rgba(0, 0, 0, 0.36)';
     ctx.fill();
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
@@ -1622,9 +1681,9 @@ export class IosTextingMotionStyle implements ILyricVisualStyle {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = '#f8fafc';
-    ctx.fillText(badgeLabel, badgeX + badgeW * 0.5, badgeY + 11.5, badgeW - 10);
+    ctx.fillText(badgeLabel, badgeX + badgeW * 0.5, badgeY + Math.round(11.5 * hudScale), badgeW - 10);
 
-    // 2b. Hero Body: Bold SF Pro Display active lyric line revealing word-by-word
+    // 2b. Hero Body: Bold SF Pro Display active lyric line OR sleek Instrumental Pill
     const bodyTopY = cardY + stripH;
     const unsynced = isUnsyncedLyrics(frame) || frame.activeWordIndex < 0;
     const inGap =
@@ -1635,20 +1694,48 @@ export class IosTextingMotionStyle implements ILyricVisualStyle {
       Boolean(frame.isInstrumentalGap);
 
     if (inGap || wordCount === 0) {
+      const artistSub = (frame.trackMetadata?.artist || frame.trackMetadata?.title || '').trim();
+      const instText = artistSub ? `♪ Instrumental · ${artistSub}` : '♪ Instrumental';
+      const instPillH = Math.round(34 * hudScale);
+      const instPillY = bodyTopY + (bodyH - instPillH) * 0.5;
+      const instPillX = cardX + bodyPadX;
+      const instPillW = bodyInnerW;
+
+      drawRoundedRectPath(ctx, instPillX, instPillY, instPillW, instPillH, Math.round(12 * hudScale));
+      ctx.fillStyle = 'rgba(10, 132, 255, 0.16)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.38)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      // Animated mini equalizer bars on left of pill
+      const barBaseX = instPillX + Math.round(12 * hudScale);
+      const barMidY = instPillY + instPillH * 0.5;
+      const bass = frame.audio.bassEnergy ?? 0;
+      const midE = frame.audio.midEnergy ?? 0;
+      for (let b = 0; b < 4; b++) {
+        const wave =
+          motionScale === 0
+            ? 0.55
+            : 0.3 + 0.7 * Math.abs(Math.sin(frame.timeSeconds * 5.2 + b * 0.9));
+        const amp = clamp01(0.24 + wave * (0.4 + (b < 2 ? bass : midE) * 0.6));
+        const bh = Math.max(4, Math.round(16 * hudScale * amp));
+        ctx.fillStyle = b % 2 === 0 ? '#38bdf8' : '#0A84FF';
+        drawRoundedRectPath(ctx, barBaseX + b * 5, barMidY - bh * 0.5, 3, bh, 1.5);
+        ctx.fill();
+      }
+
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      ctx.font = `700 20px ${IOS_FONT_STACK}`;
+      ctx.font = `700 ${Math.round(15.5 * hudScale)}px ${IOS_FONT_STACK}`;
       ctx.fillStyle = '#f8fafc';
-      const cruiseTitle = env.upcomingStreetName
-        ? `Following ${env.upcomingStreetName}`
-        : frame.trackMetadata?.title
-        ? `Cruising · ${frame.trackMetadata.title}`
-        : env.biome === 'highway'
-        ? 'Following Highway Route'
-        : env.biome === 'countryside'
-        ? 'Following Scenic Route'
-        : 'Following City Route';
-      ctx.fillText(cruiseTitle, cardX + bodyPadX, bodyTopY + bodyH * 0.5, bodyInnerW);
+      const textStartX = barBaseX + 28;
+      ctx.fillText(
+        instText,
+        textStartX,
+        barMidY + 0.5,
+        Math.max(80, instPillW - (textStartX - instPillX) - 12)
+      );
     } else if (activeBubble && activeMeasured) {
       const textStartX = cardX + bodyPadX;
       const textStartY = bodyTopY + bodyPadY - 2;
@@ -1706,7 +1793,7 @@ export class IosTextingMotionStyle implements ILyricVisualStyle {
       }
     }
 
-    // 2c. Integrated Bottom Divider Strip (↳ Next: <upcoming line>)
+    // 2c. Integrated Bottom Divider Strip (Next: <upcoming line>)
     const subY = bodyTopY + bodyH;
     ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
     ctx.fillRect(cardX, subY, cardW, subBarH);
@@ -1720,7 +1807,7 @@ export class IosTextingMotionStyle implements ILyricVisualStyle {
     const turnGlyph = getTurnArrowGlyph(env.upcomingTurn);
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.font = `700 12.5px ${IOS_FONT_STACK}`;
+    ctx.font = `700 ${Math.round(12.5 * hudScale)}px ${IOS_FONT_STACK}`;
     ctx.fillStyle = 'rgba(241, 245, 249, 0.88)';
     const nextLabel = nextLineText
       ? `${turnGlyph} Next: ${nextLineText}`
@@ -1730,8 +1817,8 @@ export class IosTextingMotionStyle implements ILyricVisualStyle {
     ctx.restore(); // end interior card clip
 
     // Specular outer 1px rim on CarPlay Hero Card
-    drawRoundedRectPath(ctx, cardX, cardY, cardW, totalCardH, 18);
-    ctx.strokeStyle = isSunset ? 'rgba(253, 186, 116, 0.24)' : 'rgba(255, 255, 255, 0.16)';
+    drawRoundedRectPath(ctx, cardX, cardY, cardW, totalCardH, Math.round(18 * hudScale));
+    ctx.strokeStyle = cardBorderCss;
     ctx.lineWidth = 1;
     ctx.stroke();
     ctx.restore();
@@ -1743,40 +1830,53 @@ export class IosTextingMotionStyle implements ILyricVisualStyle {
     const remainingSec = Math.max(0, totalDurSec - frame.timeSeconds);
     const routeProgress = clamp01(frame.timeSeconds / Math.max(1, totalDurSec));
 
-    const pillW = Math.min(336, Math.max(236, focalWidth - 48));
-    const pillH = 54;
-    const pillX = focalLeft + 24;
-    const pillY = height - 24 - pillH;
+    const pillW = isPortrait
+      ? Math.min(focalWidth - padOuter * 2, Math.max(260, Math.round(focalWidth * 0.9)))
+      : Math.min(336, Math.max(236, focalWidth - 48));
+    const pillH = Math.round(54 * hudScale);
+    const pillX = isPortrait ? focalLeft + (focalWidth - pillW) * 0.5 : focalLeft + 24;
+    const pillY = height - padOuter - pillH;
+
+    const pillBgR = Math.round(26 * nightW + 36 * sunsetW + 255 * dayW);
+    const pillBgG = Math.round(30 * nightW + 28 * sunsetW + 255 * dayW);
+    const pillBgB = Math.round(36 * nightW + 44 * sunsetW + 255 * dayW);
+    const pillBgA = (0.88 * nightW + 0.89 * sunsetW + 0.92 * dayW).toFixed(3);
+    const pillBorderCss = `rgba(${Math.round(255 * nightW + 253 * sunsetW + 15 * dayW)}, ${Math.round(
+      255 * nightW + 186 * sunsetW + 23 * dayW
+    )}, ${Math.round(255 * nightW + 116 * sunsetW + 42 * dayW)}, ${(
+      0.14 * nightW +
+      0.22 * sunsetW +
+      0.12 * dayW
+    ).toFixed(3)})`;
 
     ctx.save();
-    drawRoundedRectPath(ctx, pillX, pillY, pillW, pillH, 16);
-    ctx.fillStyle = isDay
-      ? 'rgba(255, 255, 255, 0.92)'
-      : isSunset
-      ? 'rgba(36, 28, 44, 0.89)'
-      : 'rgba(26, 30, 36, 0.88)';
+    drawRoundedRectPath(ctx, pillX, pillY, pillW, pillH, Math.round(16 * hudScale));
+    ctx.fillStyle = `rgba(${pillBgR}, ${pillBgG}, ${pillBgB}, ${pillBgA})`;
     ctx.shadowColor = 'rgba(0, 0, 0, 0.38)';
     ctx.shadowBlur = 18;
     ctx.fill();
     ctx.shadowBlur = 0;
-    ctx.strokeStyle = isDay
-      ? 'rgba(15, 23, 42, 0.12)'
-      : isSunset
-      ? 'rgba(253, 186, 116, 0.22)'
-      : 'rgba(255, 255, 255, 0.14)';
+    ctx.strokeStyle = pillBorderCss;
     ctx.lineWidth = 1;
     ctx.stroke();
 
-    const primaryText = isDay ? '#0f172a' : isSunset ? '#fffbeb' : '#f8fafc';
-    const subText = isDay
-      ? 'rgba(15, 23, 42, 0.58)'
-      : isSunset
-      ? 'rgba(254, 243, 199, 0.66)'
-      : 'rgba(226, 232, 240, 0.62)';
-    const colsAreaW = pillW - 56;
+    const pR = Math.round(248 * nightW + 255 * sunsetW + 15 * dayW);
+    const pG = Math.round(250 * nightW + 251 * sunsetW + 23 * dayW);
+    const pB = Math.round(252 * nightW + 235 * sunsetW + 42 * dayW);
+    const primaryText = `rgb(${pR}, ${pG}, ${pB})`;
+    const sR = Math.round(226 * nightW + 254 * sunsetW + 15 * dayW);
+    const sG = Math.round(232 * nightW + 243 * sunsetW + 23 * dayW);
+    const sB = Math.round(240 * nightW + 199 * sunsetW + 42 * dayW);
+    const subText = `rgba(${sR}, ${sG}, ${sB}, ${(
+      0.62 * nightW +
+      0.66 * sunsetW +
+      0.58 * dayW
+    ).toFixed(3)})`;
+
+    const colsAreaW = pillW - Math.round(56 * hudScale);
     const colW = colsAreaW / 3;
-    const topValY = pillY + 18;
-    const subValY = pillY + 36;
+    const topValY = pillY + Math.round(18 * hudScale);
+    const subValY = pillY + Math.round(36 * hudScale);
 
     const remLabel = formatRemainingEta(remainingSec);
     const bpmStr = String(bpmVal);
@@ -1786,41 +1886,46 @@ export class IosTextingMotionStyle implements ILyricVisualStyle {
     ctx.textBaseline = 'middle';
 
     // Col 1: Remaining Time
-    const c1x = pillX + 12 + colW * 0.5;
-    ctx.font = `700 16px ${IOS_FONT_STACK}`;
+    const c1x = pillX + Math.round(12 * hudScale) + colW * 0.5;
+    ctx.font = `700 ${Math.round(16 * hudScale)}px ${IOS_FONT_STACK}`;
     ctx.fillStyle = primaryText;
     ctx.fillText(remLabel, c1x, topValY);
-    ctx.font = `500 11px ${IOS_FONT_STACK}`;
+    ctx.font = `500 ${Math.round(11 * hudScale)}px ${IOS_FONT_STACK}`;
     ctx.fillStyle = subText;
     ctx.fillText('left', c1x, subValY);
 
     // Col 2: Tempo BPM
-    const c2x = pillX + 12 + colW * 1.5;
-    ctx.font = `700 16px ${IOS_FONT_STACK}`;
+    const c2x = pillX + Math.round(12 * hudScale) + colW * 1.5;
+    ctx.font = `700 ${Math.round(16 * hudScale)}px ${IOS_FONT_STACK}`;
     ctx.fillStyle = primaryText;
     ctx.fillText(bpmStr, c2x, topValY);
-    ctx.font = `500 11px ${IOS_FONT_STACK}`;
+    ctx.font = `500 ${Math.round(11 * hudScale)}px ${IOS_FONT_STACK}`;
     ctx.fillStyle = subText;
     ctx.fillText('BPM', c2x, subValY);
 
     // Col 3: Track Length
-    const c3x = pillX + 12 + colW * 2.5;
-    ctx.font = `700 16px ${IOS_FONT_STACK}`;
+    const c3x = pillX + Math.round(12 * hudScale) + colW * 2.5;
+    ctx.font = `700 ${Math.round(16 * hudScale)}px ${IOS_FONT_STACK}`;
     ctx.fillStyle = primaryText;
     ctx.fillText(durLabel, c3x, topValY);
-    ctx.font = `500 11px ${IOS_FONT_STACK}`;
+    ctx.font = `500 ${Math.round(11 * hudScale)}px ${IOS_FONT_STACK}`;
     ctx.fillStyle = subText;
     ctx.fillText('duration', c3x, subValY);
 
     // Right circular status chevron badge matching CarPlay reference (^)
-    const badgeCx = pillX + pillW - 24;
+    const badgeCx = pillX + pillW - Math.round(24 * hudScale);
     const badgeCy = pillY + pillH * 0.5;
-    ctx.fillStyle = isDay ? 'rgba(15, 23, 42, 0.10)' : 'rgba(255, 255, 255, 0.12)';
+    const badgeBgA = (0.12 * (1 - dayW) + 0.1 * dayW).toFixed(3);
+    ctx.fillStyle = `rgba(${Math.round(255 * (1 - dayW) + 15 * dayW)}, ${Math.round(
+      255 * (1 - dayW) + 23 * dayW
+    )}, ${Math.round(255 * (1 - dayW) + 42 * dayW)}, ${badgeBgA})`;
     ctx.beginPath();
-    ctx.arc(badgeCx, badgeCy, 12 + beatLift * 1.2, 0, Math.PI * 2);
+    ctx.arc(badgeCx, badgeCy, Math.round(12 * hudScale) + beatLift * 1.2, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.strokeStyle = isDay ? '#334155' : '#e2e8f0';
+    ctx.strokeStyle = `rgb(${Math.round(226 * (1 - dayW) + 51 * dayW)}, ${Math.round(
+      232 * (1 - dayW) + 65 * dayW
+    )}, ${Math.round(240 * (1 - dayW) + 85 * dayW)})`;
     ctx.lineWidth = 2;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
@@ -1831,10 +1936,12 @@ export class IosTextingMotionStyle implements ILyricVisualStyle {
     ctx.stroke();
 
     // Slim Apple-blue route progress hairline inside bottom of telemetry card
-    const barW = pillW - 32;
-    const barX = pillX + 16;
+    const barW = pillW - Math.round(32 * hudScale);
+    const barX = pillX + Math.round(16 * hudScale);
     const barY = pillY + pillH - 5;
-    ctx.fillStyle = isDay ? 'rgba(15, 23, 42, 0.10)' : 'rgba(255, 255, 255, 0.10)';
+    ctx.fillStyle = `rgba(${Math.round(255 * (1 - dayW) + 15 * dayW)}, ${Math.round(
+      255 * (1 - dayW) + 23 * dayW
+    )}, ${Math.round(255 * (1 - dayW) + 42 * dayW)}, 0.10)`;
     drawRoundedRectPath(ctx, barX, barY, barW, 2, 1);
     ctx.fill();
     ctx.fillStyle = IMSG_BLUE;
@@ -2387,10 +2494,11 @@ export class IosTextingMotionStyle implements ILyricVisualStyle {
           ? 0.94 + 0.06 * easeOutBack(lineElapsed / 0.35)
           : 1.0;
       const enterTiltRad =
-        isKineticPopup && isActive && motionScale > 0 && lineElapsed < 0.38
-          ? ((b.side === 'left' ? -3.5 : 3.5) * (Math.PI / 180)) *
-            (1 - Math.min(1, lineElapsed / 0.38)) *
-            motionScale
+        isKineticPopup && isActive && motionScale > 0 && lineElapsed < 0.26
+          ? ((b.side === 'left' ? -1 : 1) *
+              Math.min(4.5, 2.2 * motionScale) *
+              (Math.PI / 180)) *
+            Math.pow(1 - lineElapsed / 0.26, 2)
           : 0;
       const tapNudgeScale =
         isActive && showTapback && motionScale > 0 && tapPop > 0 && tapPop < 1

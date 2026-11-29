@@ -32,9 +32,48 @@ import { parseColorToRgbInto } from '../webGlEffectLayer';
 const GRID_ROWS = 4;
 const GRID_COLS = 26;
 const TOTAL_CELLS = GRID_ROWS * GRID_COLS;
-const FLAP_FLIP_DURATION_SEC = 0.22;
-const STAGGER_PER_COL_SEC = 0.011;
+const FLAP_FLIP_DURATION_SEC = 0.13;
+const STAGGER_PER_COL_SEC = 0.008;
 const FLAP_FONT_STACK = '"JetBrains Mono", "Space Grotesk", ui-monospace, monospace';
+
+export interface FlapWordSlice {
+  readonly startWord: number;
+  readonly endWord: number;
+  readonly charLen: number;
+}
+
+/**
+ * Packs split-flap words into line slices strictly along whole-word boundaries
+ * so no orphan partial characters spill onto the right bezel edge.
+ */
+export function packFlapWordsWholeBoundary(
+  words: readonly { readonly chars: readonly string[]; readonly iconId: WordIconId | null }[],
+  visibleCols: number,
+  wordIconsEnabled: boolean
+): FlapWordSlice[] {
+  if (words.length === 0 || visibleCols <= 0) return [];
+  const slices: FlapWordSlice[] = [];
+  let startWord = 0;
+  while (startWord < words.length) {
+    let used = 0;
+    let endWord = startWord;
+    while (endWord < words.length) {
+      const wd = words[endWord];
+      const iconSpan = wordIconsEnabled && wd.iconId ? 2 : 0;
+      const wordSpan = wd.chars.length + iconSpan;
+      const sep = endWord > startWord ? 1 : 0;
+      if (endWord > startWord && used + sep + wordSpan > visibleCols) {
+        break;
+      }
+      used += sep + Math.min(visibleCols, wordSpan);
+      endWord++;
+      if (used >= visibleCols) break;
+    }
+    slices.push({ startWord, endWord, charLen: Math.min(visibleCols, used) });
+    startWord = endWord;
+  }
+  return slices;
+}
 
 // Pre-allocated single-character strings for common ASCII flap characters (zero GC)
 const ASCII_CHAR_TABLE: readonly string[] = Array.from({ length: 128 }, (_, i) =>
@@ -88,6 +127,9 @@ export class SolariSplitFlapStyle implements ILyricVisualStyle {
   private readonly rowTargetActiveWord: Uint8Array;
   private readonly rowTargetPassedWord: Uint8Array;
   private readonly rowTargetIcons: (WordIconId | null)[];
+  private readonly sliceStarts = new Int32Array(16);
+  private readonly sliceEnds = new Int32Array(16);
+  private readonly sliceLens = new Int32Array(16);
 
   private cachedLyricsRef: Lyrics | null = null;
   private cachedScriptMode: LyricsScriptMode | null = null;
@@ -249,6 +291,38 @@ export class SolariSplitFlapStyle implements ILyricVisualStyle {
     }
   }
 
+  private computeRowSlicesZeroAlloc(
+    lineObj: PrecomputedFlapLine | null,
+    visibleCols: number,
+    wordIconsEnabled: boolean
+  ): number {
+    if (!lineObj || lineObj.words.length === 0 || visibleCols <= 0) return 0;
+    let sliceCount = 0;
+    let startWord = 0;
+    while (startWord < lineObj.words.length && sliceCount < this.sliceStarts.length) {
+      let used = 0;
+      let endWord = startWord;
+      while (endWord < lineObj.words.length) {
+        const wd = lineObj.words[endWord];
+        const iconSpan = wordIconsEnabled && wd.iconId ? 2 : 0;
+        const wordSpan = wd.chars.length + iconSpan;
+        const sep = endWord > startWord ? 1 : 0;
+        if (endWord > startWord && used + sep + wordSpan > visibleCols) {
+          break;
+        }
+        used += sep + Math.min(visibleCols, wordSpan);
+        endWord++;
+        if (used >= visibleCols) break;
+      }
+      this.sliceStarts[sliceCount] = startWord;
+      this.sliceEnds[sliceCount] = endWord;
+      this.sliceLens[sliceCount] = Math.min(visibleCols, used);
+      sliceCount++;
+      startWord = endWord;
+    }
+    return sliceCount;
+  }
+
   private fillRowTargets(
     lineObj: PrecomputedFlapLine | null,
     isActiveRow: boolean,
@@ -256,7 +330,9 @@ export class SolariSplitFlapStyle implements ILyricVisualStyle {
     activeWordIndex: number,
     unsyncedOrLineLevel: boolean,
     wordIconsEnabled: boolean,
-    visibleCols: number
+    visibleCols: number,
+    explicitStartWord?: number,
+    explicitEndWord?: number
   ): void {
     for (let c = 0; c < GRID_COLS; c++) {
       this.rowTargetChars[c] = ' ';
@@ -267,48 +343,43 @@ export class SolariSplitFlapStyle implements ILyricVisualStyle {
 
     if (!lineObj || lineObj.words.length === 0) return;
 
-    // Calculate total character budget to center the line inside visibleCols
-    let totalLen = 0;
-    let firstVisibleWord = 0;
+    let firstVisibleWord = explicitStartWord ?? 0;
+    let endVisibleWord = explicitEndWord ?? lineObj.words.length;
 
-    // If line is longer than visibleCols, keep a sliding window around activeWordIndex on active row
-    if (isActiveRow && !unsyncedOrLineLevel && activeWordIndex > 0) {
-      let fullLen = 0;
-      for (let w = 0; w < lineObj.words.length; w++) {
-        const wd = lineObj.words[w];
-        const iconSpan = wordIconsEnabled && wd.iconId ? 2 : 0;
-        fullLen += wd.chars.length + iconSpan + (w > 0 ? 1 : 0);
-      }
-      if (fullLen > visibleCols) {
-        // Walk backwards from activeWordIndex so active word stays cleanly inside the board
-        let accum = 0;
-        firstVisibleWord = Math.min(activeWordIndex, lineObj.words.length - 1);
-        for (let w = firstVisibleWord; w >= 0; w--) {
-          const wd = lineObj.words[w];
-          const span = wd.chars.length + (wordIconsEnabled && wd.iconId ? 2 : 0) + (w < firstVisibleWord ? 1 : 0);
-          if (accum + span > visibleCols && w < firstVisibleWord) break;
-          accum += span;
-          firstVisibleWord = w;
+    if (explicitStartWord === undefined || explicitEndWord === undefined) {
+      const sliceCount = this.computeRowSlicesZeroAlloc(lineObj, visibleCols, wordIconsEnabled);
+      if (sliceCount > 0) {
+        let chosenSlice = 0;
+        if (isActiveRow && !unsyncedOrLineLevel && activeWordIndex > 0) {
+          for (let s = 0; s < sliceCount; s++) {
+            const sStart = this.sliceStarts[s];
+            const sEnd = this.sliceEnds[s];
+            if (
+              lineObj.words[sStart].wordIndex <= activeWordIndex &&
+              lineObj.words[Math.max(sStart, sEnd - 1)].wordIndex >= activeWordIndex
+            ) {
+              chosenSlice = s;
+              break;
+            }
+          }
         }
+        firstVisibleWord = this.sliceStarts[chosenSlice];
+        endVisibleWord = this.sliceEnds[chosenSlice];
       }
     }
 
-    for (let w = firstVisibleWord; w < lineObj.words.length; w++) {
+    let totalLen = 0;
+    for (let w = firstVisibleWord; w < endVisibleWord; w++) {
       const wd = lineObj.words[w];
       const iconSpan = wordIconsEnabled && wd.iconId ? 2 : 0;
       const addLen = wd.chars.length + iconSpan + (w > firstVisibleWord ? 1 : 0);
-      if (totalLen + addLen > visibleCols) {
-        if (w === firstVisibleWord) {
-          totalLen = Math.min(visibleCols, wd.chars.length);
-        }
-        break;
-      }
       totalLen += addLen;
     }
+    totalLen = Math.min(visibleCols, totalLen);
 
     let cursor = Math.max(0, Math.floor((visibleCols - totalLen) * 0.5));
 
-    for (let w = firstVisibleWord; w < lineObj.words.length; w++) {
+    for (let w = firstVisibleWord; w < endVisibleWord; w++) {
       const wd = lineObj.words[w];
       const isWordActive = isActiveRow && !unsyncedOrLineLevel && wd.wordIndex === activeWordIndex;
       const isWordPassed =
@@ -509,71 +580,79 @@ export class SolariSplitFlapStyle implements ILyricVisualStyle {
     );
     ctx.restore();
 
-    // 3. Hinged Top-to-Bottom Cosine Flip Flap + Specular Shadow Sweep
+    // 3. Hinged Top-to-Bottom Cubic-Gravity Flip Flap (opaque backing, clean edge-on cull, zero ghosting)
     if (isFlipping) {
       if (p < 0.5) {
-        // Top half folding down toward hinge
-        const cosScale = Math.max(0.02, Math.cos(p * Math.PI));
+        const u = p * 2;
+        const fallT = u * u * u;
+        const cosScale = Math.max(0, Math.cos(fallT * Math.PI * 0.5));
         ctx.save();
         ctx.beginPath();
         ctx.rect(x, y, w, h * 0.5);
         ctx.clip();
         ctx.translate(x + w * 0.5, midY);
-        ctx.scale(1, cosScale);
+        ctx.scale(1, Math.max(0.015, cosScale));
         ctx.translate(-(x + w * 0.5), -midY);
 
+        ctx.globalAlpha = 1;
         drawRoundedRectPath(ctx, x, y, w, h, radius);
         ctx.fillStyle = tileTopBg;
         ctx.fill();
 
-        this.drawCellGlyph(
-          ctx,
-          cell.currentChar,
-          cell.currentIconId,
-          x + w * 0.5,
-          midY,
-          w,
-          h,
-          fontPx,
-          settledTextColor,
-          accentSecondary
-        );
+        if (cosScale >= 0.18) {
+          this.drawCellGlyph(
+            ctx,
+            cell.currentChar,
+            cell.currentIconId,
+            x + w * 0.5,
+            midY,
+            w,
+            h,
+            fontPx,
+            settledTextColor,
+            accentSecondary
+          );
+        }
 
         // Darkening tilt shadow as flap faces downward
         ctx.fillStyle = '#000000';
-        ctx.globalAlpha = clamp01(p * 1.15);
+        ctx.globalAlpha = clamp01(u * 0.62);
         ctx.fillRect(x, y, w, h * 0.5);
         ctx.restore();
       } else {
-        // Bottom half unfolding downward from hinge
-        const cosScale = Math.max(0.02, Math.cos((1 - p) * Math.PI));
+        const v = (p - 0.5) * 2;
+        const settleT = 1 - Math.pow(1 - v, 3);
+        const cosScale = Math.max(0, Math.sin(settleT * Math.PI * 0.5));
         ctx.save();
         ctx.beginPath();
         ctx.rect(x, midY, w, h * 0.5);
         ctx.clip();
         ctx.translate(x + w * 0.5, midY);
-        ctx.scale(1, cosScale);
+        ctx.scale(1, Math.max(0.015, cosScale));
         ctx.translate(-(x + w * 0.5), -midY);
 
+        ctx.globalAlpha = 1;
         drawRoundedRectPath(ctx, x, y, w, h, radius);
         ctx.fillStyle = tileBottomBg;
         ctx.fill();
 
-        this.drawCellGlyph(
-          ctx,
-          cell.targetChar,
-          cell.iconId,
-          x + w * 0.5,
-          midY,
-          w,
-          h,
-          fontPx,
-          settledTextColor,
-          accentSecondary
-        );
+        if (cosScale >= 0.18) {
+          this.drawCellGlyph(
+            ctx,
+            cell.targetChar,
+            cell.iconId,
+            x + w * 0.5,
+            midY,
+            w,
+            h,
+            fontPx,
+            settledTextColor,
+            accentSecondary
+          );
+        }
 
-        // Specular shadow sweep across unfolding flap
-        const sweepAlpha = Math.sin(p * Math.PI) * 0.38;
+        // Specular sheen sweep as unfolding flap snaps flush
+        const sweepAlpha = Math.sin(v * Math.PI) * 0.28;
         ctx.fillStyle = isAmber ? '#fde68a' : '#ffffff';
         ctx.globalAlpha = sweepAlpha;
         ctx.fillRect(x, midY, w, h * 0.5);
@@ -728,8 +807,8 @@ export class SolariSplitFlapStyle implements ILyricVisualStyle {
     const boardW = Math.min(980, Math.max(240, focal.width - boardMarginX * 2));
     const boardX = focal.centerX - boardW * 0.5;
     const headerH = Math.max(44, Math.min(60, Math.round(height * 0.095)));
-    const boardPadX = Math.max(12, Math.round(boardW * 0.028));
-    const boardPadY = Math.max(12, Math.round(height * 0.022));
+    const boardPadX = Math.max(24, Math.round(boardW * 0.042));
+    const boardPadY = Math.max(14, Math.round(height * 0.024));
 
     const innerW = boardW - boardPadX * 2;
     const minTileW = 16;
@@ -848,9 +927,21 @@ export class SolariSplitFlapStyle implements ILyricVisualStyle {
     const unsyncedOrLineLevel = isUnsyncedLyrics(frame) || frame.activeWordIndex < 0;
     const wordIconsEnabled = frame.wordIconsEnabled !== false;
 
-    // Row 1 is focal active line (row 0 = previous line, row 2 & 3 = upcoming lines)
-    // During instrumental gap (when user isn't manually scrolling), show standby status on row 1
+    // Row 1 is focal active line; if it wraps on whole-word boundaries, Row 2 carries continuation slice 1
     const showGapBanner = Boolean(frame.isInstrumentalGap) && Math.abs(scrollLineDelta) === 0;
+    const activeLineObj =
+      !showGapBanner && centerMapped >= 0 && centerMapped < this.lines.length
+        ? this.lines[centerMapped]
+        : null;
+    const activeSliceCount =
+      activeLineObj !== null && activeMapped >= 0 && centerMapped === activeMapped
+        ? this.computeRowSlicesZeroAlloc(activeLineObj, visibleCols, wordIconsEnabled)
+        : 0;
+    const activeWrapSecondSlice = activeSliceCount >= 2;
+    const activeSlice0Start = activeWrapSecondSlice ? this.sliceStarts[0] : 0;
+    const activeSlice0End = activeWrapSecondSlice ? this.sliceEnds[0] : 0;
+    const activeSlice1Start = activeWrapSecondSlice ? this.sliceStarts[1] : 0;
+    const activeSlice1End = activeWrapSecondSlice ? this.sliceEnds[1] : 0;
 
     for (let r = 0; r < GRID_ROWS; r++) {
       this.rowLineIndices[r] = -1;
@@ -869,7 +960,30 @@ export class SolariSplitFlapStyle implements ILyricVisualStyle {
         continue;
       }
 
-      const mappedIdx = centerMapped + (r - 1);
+      if (activeWrapSecondSlice && activeLineObj && (r === 1 || r === 2)) {
+        this.rowLineIndices[r] = activeLineObj.lineIndex;
+        this.rowIsActive[r] = 1;
+        this.fillRowTargets(
+          activeLineObj,
+          true,
+          false,
+          frame.activeWordIndex,
+          unsyncedOrLineLevel,
+          wordIconsEnabled,
+          visibleCols,
+          r === 1 ? activeSlice0Start : activeSlice1Start,
+          r === 1 ? activeSlice0End : activeSlice1End
+        );
+        this.applyRowTargetsAndAdvance(r, visibleCols, dt, snapImmediate);
+        continue;
+      }
+
+      const mappedIdx =
+        r === 0
+          ? centerMapped - 1
+          : activeWrapSecondSlice && r === 3
+          ? centerMapped + 1
+          : centerMapped + (r - 1);
       const lineObj =
         mappedIdx >= 0 && mappedIdx < this.lines.length ? this.lines[mappedIdx] : null;
       const isRowActive =

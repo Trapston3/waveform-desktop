@@ -54,6 +54,7 @@ export interface LyricClipExporterOptions {
   readonly audioStream?: MediaStream | null;
   readonly registerSyncCompositeHook?: (cb: (() => void) | null) => void;
   readonly getContentInsetLeft?: () => number;
+  readonly setCaptureViewport?: (spec: { width: number; height: number; contentInsetLeft: number } | null) => void;
   readonly trackTitle?: string;
   readonly trackArtist?: string;
   readonly fps?: number;
@@ -162,16 +163,16 @@ export interface ClipCompositeLayout {
 }
 
 /**
- * Computes full-bleed ambient backdrop crop + uncut stage content framing.
- * For 9:16 portrait exports, frames 100% of the active content region (respecting Split View
- * contentInsetPx) centered inside 720x1280 over the ambient backdrop instead of center-cropping
- * off the left and right edges of lyric bubbles, DAW lanes, or 3D scenes.
+ * Computes full-bleed ambient backdrop crop + stage content framing.
+ * For 9:16 portrait exports, defaults to full-bleed 'cover' within the active stage region
+ * (no landscape letterboxing), while optionally supporting 'contain' when explicitly requested.
  */
 export function computeClipCompositeLayout(
   srcW: number,
   srcH: number,
   aspect: ClipAspectRatio,
-  contentInsetPx = 0
+  contentInsetPx = 0,
+  portraitFit: 'cover' | 'contain' = 'cover'
 ): ClipCompositeLayout {
   const outW = aspect === '9:16' ? 720 : 1280;
   const outH = aspect === '9:16' ? 1280 : 720;
@@ -189,23 +190,39 @@ export function computeClipCompositeLayout(
   const backdropCrop = computeClipCropRect(safeW, safeH, aspect);
 
   if (aspect === '9:16') {
-    const contentAspect = contentSw / contentSh;
-    const outAspect = outW / outH;
-    let dw = outW;
-    let dh = outH;
-    if (contentAspect >= outAspect) {
-      dw = outW;
-      dh = Math.max(1, Math.min(outH, Math.round(outW / contentAspect)));
-    } else {
-      dh = outH;
-      dw = Math.max(1, Math.min(outW, Math.round(outH * contentAspect)));
+    if (portraitFit === 'contain') {
+      const contentAspect = contentSw / contentSh;
+      const outAspect = outW / outH;
+      let dw = outW;
+      let dh = outH;
+      if (contentAspect >= outAspect) {
+        dw = outW;
+        dh = Math.max(1, Math.min(outH, Math.round(outW / contentAspect)));
+      } else {
+        dh = outH;
+        dw = Math.max(1, Math.min(outW, Math.round(outH * contentAspect)));
+      }
+      const dx = Math.round((outW - dw) * 0.5);
+      const dy = Math.round((outH - dh) * 0.5);
+      return {
+        backdropCrop,
+        contentSrc: { sx: contentSx, sy: 0, sw: contentSw, sh: contentSh },
+        contentDest: { dx, dy, dw, dh },
+        outW,
+        outH,
+      };
     }
-    const dx = Math.round((outW - dw) * 0.5);
-    const dy = Math.round((outH - dh) * 0.5);
+
+    const activePortraitCrop = computeClipCropRect(contentSw, contentSh, '9:16');
     return {
       backdropCrop,
-      contentSrc: { sx: contentSx, sy: 0, sw: contentSw, sh: contentSh },
-      contentDest: { dx, dy, dw, dh },
+      contentSrc: {
+        sx: contentSx + activePortraitCrop.sx,
+        sy: activePortraitCrop.sy,
+        sw: activePortraitCrop.sw,
+        sh: activePortraitCrop.sh,
+      },
+      contentDest: { dx: 0, dy: 0, dw: outW, dh: outH },
       outW,
       outH,
     };
@@ -581,6 +598,7 @@ export class LyricClipExporter {
   private cleanup(): void {
     this.running = false;
     this.options.registerSyncCompositeHook?.(null);
+    this.options.setCaptureViewport?.(null);
 
     if (this.rafId !== null && typeof globalThis.cancelAnimationFrame === 'function') {
       globalThis.cancelAnimationFrame(this.rafId);
@@ -694,6 +712,14 @@ export class LyricClipExporter {
       typeof performance !== 'undefined' && typeof performance.now === 'function'
         ? performance.now()
         : Date.now();
+
+    if (this.options.aspectRatio === '9:16') {
+      this.options.setCaptureViewport?.({
+        width: this.outW,
+        height: this.outH,
+        contentInsetLeft: 0,
+      });
+    }
 
     // Perform an immediate initial composite so frame 0 is never black
     this.compositeFrame();

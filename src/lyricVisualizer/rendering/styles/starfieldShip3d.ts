@@ -262,14 +262,24 @@ export class StarfieldShip3DStyle implements ILyricVisualStyle {
 
     // Draw EVERY active corridor word & nose splash up to 48 slots with guaranteed non-overlapping fan placement
     let drawnCount = 0;
-    let unconsumedCount = 0;
+    const isPortrait = focalWidth < height * 0.85;
+    const maxSimultaneousWords = isPortrait ? 4 : 5;
+    let totalUnconsumed = 0;
+    for (let sIdx = 0; sIdx < count; sIdx++) {
+      const gp = activeScene.getProjectedWordGate(this.sortOrder[sIdx]);
+      if (gp.text && gp.alpha > 0.02 && !gp.consumed) {
+        totalUnconsumed++;
+      }
+    }
+    const unconsumedSkip = Math.max(0, totalUnconsumed - maxSimultaneousWords);
+    let seenUnconsumed = 0;
     for (let sIdx = 0; sIdx < count; sIdx++) {
       const g = this.sortOrder[sIdx];
       const gp = activeScene.getProjectedWordGate(g);
       if (!gp.text || gp.alpha <= 0.02) continue;
 
-      const rawPx = 44 * gp.scale * fontSizeScale * (1 + gp.mergeFlash * 0.22);
-      const wordFontPx = Math.max(28, Math.min(62, Math.round(rawPx)));
+      const rawPx = 54 * gp.scale * fontSizeScale * (1 + gp.mergeFlash * 0.22);
+      const wordFontPx = Math.max(30, Math.min(74, Math.round(rawPx)));
       ctx.font = `800 ${wordFontPx}px ${frame.fontFamily}`;
 
       const textW = ctx.measureText(gp.text).width;
@@ -278,9 +288,8 @@ export class StarfieldShip3DStyle implements ILyricVisualStyle {
       const maxX = Math.max(minX, focalLeft + focalWidth - marginX);
       const drawX = Math.max(minX, Math.min(maxX, gp.screenX));
 
-      const minY = Math.max(44, wordFontPx * 0.65);
-      const maxY = Math.max(minY, height - Math.max(52, wordFontPx * 0.75));
-      // Keep every approaching word strictly on its exact flight-plane screenY (zero vertical lift or snap)
+      const minY = Math.max(48, wordFontPx * 0.72);
+      const maxY = Math.max(minY, height - Math.max(58, wordFontPx * 0.82));
       const drawY = Math.max(minY, Math.min(maxY, gp.screenY));
 
       const isVaporwave = frame.variationId === 'vaporwave';
@@ -353,43 +362,97 @@ export class StarfieldShip3DStyle implements ILyricVisualStyle {
         continue;
       }
 
-      // Limit simultaneous far-horizon corridor words to nearest 5 so sky stays clean & legible
-      if (unconsumedCount >= 5) continue;
-      unconsumedCount++;
+      // Keep the closest active approaching words and cull extra far-horizon words so sky stays legible
+      if (seenUnconsumed < unconsumedSkip) {
+        seenUnconsumed++;
+        continue;
+      }
+      seenUnconsumed++;
 
-      const pad = 10;
-      const halfW = textW * 0.5 + pad;
-      const halfH = wordFontPx * 0.54 + pad;
-      // Keep exact flight-plane screenY; apply gentle horizontal X separation only if tight words overlap
+      const padX = Math.max(12, Math.round(wordFontPx * 0.24));
+      const padY = Math.max(8, Math.round(wordFontPx * 0.16));
+      const halfW = textW * 0.5 + padX;
+      const halfH = wordFontPx * 0.56 + padY;
+
+      // Iterative non-overlapping 2D bounds solver across both X and Y (zero allocation)
       let finalX = drawX;
-      for (let d = 0; d < drawnCount; d++) {
-        const o = d * 4;
-        const otherRx0 = this.drawnWordRects[o];
-        const otherRy0 = this.drawnWordRects[o + 1];
-        const otherRx1 = this.drawnWordRects[o + 2];
-        const otherRy1 = this.drawnWordRects[o + 3];
-        const oy = Math.min(drawY + halfH, otherRy1) - Math.max(drawY - halfH, otherRy0);
-        if (oy <= 0) continue;
-        const curRx0 = finalX - halfW;
-        const curRx1 = finalX + halfW;
-        const ox = Math.min(curRx1, otherRx1) - Math.max(curRx0, otherRx0);
-        if (ox > 0) {
-          const otherCx = (otherRx0 + otherRx1) * 0.5;
-          const dir = finalX >= otherCx ? 1 : -1;
-          const shift = Math.min(halfW * 1.4, ox + 10);
-          const shifted = Math.max(minX, Math.min(maxX, finalX + dir * shift));
-          if (Math.abs(shifted - finalX) > 1) {
-            finalX = shifted;
-          } else {
-            finalX = Math.max(minX, Math.min(maxX, finalX - dir * shift));
+      let finalY = drawY;
+      const gap = 10;
+      for (let pass = 0; pass < 6; pass++) {
+        let moved = false;
+        for (let d = 0; d < drawnCount; d++) {
+          const o = d * 4;
+          const otherRx0 = this.drawnWordRects[o];
+          const otherRy0 = this.drawnWordRects[o + 1];
+          const otherRx1 = this.drawnWordRects[o + 2];
+          const otherRy1 = this.drawnWordRects[o + 3];
+          const oy = Math.min(finalY + halfH, otherRy1) - Math.max(finalY - halfH, otherRy0);
+          const ox = Math.min(finalX + halfW, otherRx1) - Math.max(finalX - halfW, otherRx0);
+          if (ox <= -1 || oy <= -1) continue;
+
+          let bestX = finalX;
+          let bestY = finalY;
+          let bestScore = Infinity;
+
+          for (let dir = 0; dir < 4; dir++) {
+            const cx =
+              dir === 0
+                ? otherRx1 + halfW + gap
+                : dir === 1
+                ? otherRx0 - halfW - gap
+                : finalX;
+            const cy =
+              dir === 2
+                ? otherRy0 - halfH - gap
+                : dir === 3
+                ? otherRy1 + halfH + gap
+                : finalY;
+            if (cx < minX || cx > maxX || cy < minY || cy > maxY) continue;
+
+            let overlapArea = 0;
+            for (let k = 0; k < drawnCount; k++) {
+              const ko = k * 4;
+              const koy = Math.min(cy + halfH, this.drawnWordRects[ko + 3]) - Math.max(cy - halfH, this.drawnWordRects[ko + 1]);
+              const kox = Math.min(cx + halfW, this.drawnWordRects[ko + 2]) - Math.max(cx - halfW, this.drawnWordRects[ko]);
+              if (kox > -gap * 0.5 && koy > -gap * 0.5) {
+                overlapArea += Math.max(1, kox + gap * 0.5) * Math.max(1, koy + gap * 0.5);
+              }
+            }
+            const moveDist = Math.abs(cx - drawX) * 0.85 + Math.abs(cy - drawY);
+            const score = overlapArea * 1000 + moveDist;
+            if (score < bestScore) {
+              bestScore = score;
+              bestX = cx;
+              bestY = cy;
+            }
+          }
+
+          if (bestScore < Infinity && (Math.abs(bestX - finalX) > 0.1 || Math.abs(bestY - finalY) > 0.1)) {
+            finalX = bestX;
+            finalY = bestY;
+            moved = true;
           }
         }
+        if (!moved) break;
       }
 
+      // If distant word cannot avoid colliding with already-placed closer words, skip drawing it
+      let finalCollision = false;
+      for (let d = 0; d < drawnCount; d++) {
+        const o = d * 4;
+        const oy = Math.min(finalY + halfH, this.drawnWordRects[o + 3]) - Math.max(finalY - halfH, this.drawnWordRects[o + 1]);
+        const ox = Math.min(finalX + halfW, this.drawnWordRects[o + 2]) - Math.max(finalX - halfW, this.drawnWordRects[o]);
+        if (ox > -2 && oy > -2) {
+          finalCollision = true;
+          break;
+        }
+      }
+      if (finalCollision && drawnCount > 0) continue;
+
       const rx0 = finalX - halfW;
-      const ry0 = drawY - halfH;
+      const ry0 = finalY - halfH;
       const rx1 = finalX + halfW;
-      const ry1 = drawY + halfH;
+      const ry1 = finalY + halfH;
 
       const o = drawnCount * 4;
       this.drawnWordRects[o] = rx0;
@@ -402,37 +465,50 @@ export class StarfieldShip3DStyle implements ILyricVisualStyle {
         frame.recordHitRect?.(gp.lineIndex, rx0, ry0, rx1 - rx0, ry1 - ry0);
       }
 
-      // Dark drop halo + accent glow + synthwave cyan-to-magenta gradient / white core typography
+      // Dark translucent backing pill + strong dark outline + crisp active glow typography
       ctx.save();
-      ctx.globalAlpha = gp.alpha * (gp.isActive ? 1.0 : 0.92);
+      ctx.globalAlpha = gp.alpha * (gp.isActive ? 1.0 : 0.94);
+
+      const pillR = Math.min(12, halfH * 0.48);
+      drawRoundedRectPath(ctx, rx0, ry0, rx1 - rx0, ry1 - ry0, pillR);
+      ctx.fillStyle = isVaporwave ? 'rgba(8, 3, 24, 0.64)' : 'rgba(4, 8, 22, 0.54)';
+      ctx.fill();
+      ctx.strokeStyle = gp.isActive
+        ? isVaporwave
+          ? 'rgba(0, 245, 255, 0.42)'
+          : 'rgba(255, 255, 255, 0.24)'
+        : 'rgba(255, 255, 255, 0.10)';
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+
       ctx.lineJoin = 'round';
       ctx.miterLimit = 2;
-      ctx.strokeStyle = isVaporwave ? 'rgba(7, 2, 20, 0.96)' : 'rgba(2, 6, 18, 0.9)';
-      ctx.lineWidth = Math.max(4.5, wordFontPx * (isVaporwave ? 0.19 : 0.16));
-      ctx.shadowColor = isVaporwave ? 'rgba(7, 2, 20, 0.96)' : 'rgba(2, 6, 18, 0.94)';
-      ctx.shadowBlur = 10;
-      ctx.strokeText(gp.text, finalX, drawY);
+      ctx.strokeStyle = isVaporwave ? 'rgba(6, 2, 18, 0.98)' : 'rgba(2, 6, 18, 0.94)';
+      ctx.lineWidth = Math.max(6.0, wordFontPx * (isVaporwave ? 0.24 : 0.18));
+      ctx.shadowColor = isVaporwave ? 'rgba(6, 2, 18, 0.98)' : 'rgba(2, 6, 18, 0.96)';
+      ctx.shadowBlur = 12;
+      ctx.strokeText(gp.text, finalX, finalY);
 
       if (isVaporwave) {
         const halfText = Math.max(24, textW * 0.52);
         const vaporGrad = ctx.createLinearGradient(
           finalX - halfText,
-          drawY - wordFontPx * 0.45,
+          finalY - wordFontPx * 0.45,
           finalX + halfText,
-          drawY + wordFontPx * 0.45
+          finalY + wordFontPx * 0.45
         );
         vaporGrad.addColorStop(0, '#00f5ff');
-        vaporGrad.addColorStop(0.48, gp.isActive ? '#f5d0fe' : '#e879f9');
+        vaporGrad.addColorStop(0.48, '#ffffff');
         vaporGrad.addColorStop(1, '#ff2a9d');
         ctx.shadowColor = gp.isActive ? '#00f5ff' : '#ff2a9d';
-        ctx.shadowBlur = gp.isActive ? 24 : 16;
+        ctx.shadowBlur = gp.isActive ? 22 : 14;
         ctx.fillStyle = vaporGrad;
       } else {
         ctx.shadowColor = glowColor;
-        ctx.shadowBlur = gp.isActive ? 24 : 14;
+        ctx.shadowBlur = gp.isActive ? 22 : 12;
         ctx.fillStyle = gp.isActive ? '#ffffff' : frame.palette.textActive;
       }
-      ctx.fillText(gp.text, finalX, drawY);
+      ctx.fillText(gp.text, finalX, finalY);
       ctx.restore();
     }
 

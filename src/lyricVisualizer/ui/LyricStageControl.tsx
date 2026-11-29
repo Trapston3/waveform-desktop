@@ -73,6 +73,9 @@ export const LyricStageControl: React.FC<LyricStageControlProps> = ({
   const rendererRef = useRef<LyricStageRenderer | null>(null);
   const syncEngineRef = useRef<SyncEngine>(new SyncEngine());
   const pipelineRef = useRef<LyricsPipeline | null>(null);
+  const captureViewportRef = useRef<{ width: number; height: number; contentInsetLeft: number } | null>(null);
+  const contentInsetLeftRef = useRef<number>(contentInsetLeft);
+  contentInsetLeftRef.current = contentInsetLeft;
   const activeLyricsRef = useRef<Lyrics | null>(null);
   const lastTrackIdRef = useRef<string | null>(null);
   const sampleFrameOutRef = useRef<LyricStageFrameInput>({
@@ -458,6 +461,12 @@ export const LyricStageControl: React.FC<LyricStageControlProps> = ({
 
     const updateSize = () => {
       if (!container) return;
+      if (captureViewportRef.current) {
+        const spec = captureViewportRef.current;
+        renderer.resize(spec.width, spec.height, 1);
+        renderer.setContentInsetLeft(spec.contentInsetLeft);
+        return;
+      }
       const rect = container.getBoundingClientRect();
       const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
       renderer.resize(Math.max(240, rect.width || 640), Math.max(180, rect.height || 420), dpr);
@@ -525,7 +534,9 @@ export const LyricStageControl: React.FC<LyricStageControlProps> = ({
       isEmbeddedTransparent: blendWithParent,
       audioReactive: config.audioReactive,
     });
-    renderer.setContentInsetLeft(contentInsetLeft);
+    renderer.setContentInsetLeft(
+      captureViewportRef.current ? captureViewportRef.current.contentInsetLeft : contentInsetLeft
+    );
     renderer.setLocked(isScreenLocked);
   }, [
     config.styleId,
@@ -811,9 +822,34 @@ export const LyricStageControl: React.FC<LyricStageControlProps> = ({
             rendererRef.current?.setPostRenderHook(cb);
           }}
           getContentInsetLeft={() => {
+            if (captureViewportRef.current) {
+              return captureViewportRef.current.contentInsetLeft;
+            }
             const c = canvas2dRef.current;
             const dpr = c && c.clientWidth > 0 ? c.width / c.clientWidth : 1;
             return Math.round(contentInsetLeft * dpr);
+          }}
+          setCaptureViewport={(spec) => {
+            captureViewportRef.current = spec;
+            const renderer = rendererRef.current;
+            const container = containerRef.current;
+            if (!renderer) return;
+            if (spec) {
+              renderer.resize(spec.width, spec.height, 1);
+              renderer.setContentInsetLeft(spec.contentInsetLeft);
+              renderer.renderFrame();
+            } else {
+              renderer.setContentInsetLeft(contentInsetLeftRef.current);
+              if (container) {
+                const rect = container.getBoundingClientRect();
+                const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+                renderer.resize(
+                  Math.max(240, rect.width || 640),
+                  Math.max(180, rect.height || 420),
+                  dpr
+                );
+              }
+            }
           }}
           getAudioStream={() =>
             usePlayerStore.getState().audioEngine?.getCaptureMediaStream?.() ?? null

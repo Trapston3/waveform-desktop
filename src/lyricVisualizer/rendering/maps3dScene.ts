@@ -38,6 +38,29 @@ export interface MapEnvironment {
   readonly distanceToTurnMeters?: number;
   readonly upcomingStreetName?: string;
   readonly routeShieldLabel?: string;
+  readonly transitionProgress?: number;
+  readonly previousBiome?: MapBiomeKind;
+  readonly previousTimeOfDay?: MapTimeOfDay;
+}
+
+export interface MapTransitionState {
+  readonly active: boolean;
+  readonly progress: number;
+  readonly fromBiome: MapBiomeKind;
+  readonly toBiome: MapBiomeKind;
+  readonly fromTimeOfDay: MapTimeOfDay;
+  readonly toTimeOfDay: MapTimeOfDay;
+  readonly currentCameraDistance: number;
+  readonly currentCameraHeight: number;
+  readonly currentCameraFov: number;
+}
+
+export interface HighwayGantryDescriptor {
+  readonly shield: string;
+  readonly header: string;
+  readonly destination: string;
+  readonly distanceLabel: string;
+  readonly arrowGlyph: string;
 }
 
 export interface MapRoadMilestone {
@@ -100,7 +123,7 @@ const BIOME_CAMERA_SPECS: Record<MapBiomeKind, BiomeCameraSpec> = {
     lookY: 0.54,
     roadHalfW: 2.75,
     shoulderExtraW: 0.72,
-    routeHalfW: 0.84,
+    routeHalfW: 0.92,
     shieldLabel: 'SR-1 N',
     defaultStreet: 'Cedar Creek Rd',
     speedScale: 0.92,
@@ -119,6 +142,8 @@ interface MapPaletteSpec {
   readonly highwayGroundCss: string;
   readonly countryGroundHex: number;
   readonly countryGroundCss: string;
+  readonly meadowAltHex: number;
+  readonly meadowAltCss: string;
   readonly roadHex: number;
   readonly roadCss: string;
   readonly shoulderHex: number;
@@ -184,8 +209,10 @@ const MAP_PALETTES: Record<MapTimeOfDay, MapPaletteSpec> = {
     groundCss: '#161f2f',
     highwayGroundHex: 0x142030,
     highwayGroundCss: '#142030',
-    countryGroundHex: 0x12262c,
-    countryGroundCss: '#12262c',
+    countryGroundHex: 0x162d2a,
+    countryGroundCss: '#162d2a',
+    meadowAltHex: 0x1e3c36,
+    meadowAltCss: '#1e3c36',
     roadHex: 0x222c3c,
     roadCss: '#222c3c',
     shoulderHex: 0x2c384d,
@@ -198,20 +225,20 @@ const MAP_PALETTES: Record<MapTimeOfDay, MapPaletteSpec> = {
     routePrimaryCss: '#0A84FF',
     routeGlowHex: 0x38bdf8,
     routeGlowCss: '#38BDF8',
-    buildingHex: 0x232f44,
-    buildingAltHex: 0x2f3c52,
-    buildingCss: '#232f44',
+    buildingHex: 0x243146,
+    buildingAltHex: 0x32415a,
+    buildingCss: '#243146',
     buildingShadedCss: '#182233',
-    buildingRoofCss: '#2f3c52',
+    buildingRoofCss: '#32415a',
     parkHex: 0x0f5a4f,
     parkCss: '#0f5a4f',
-    treeFoliageHex: 0x146d5e,
-    treeFoliageCss: '#146d5e',
+    treeFoliageHex: 0x1b4c42,
+    treeFoliageCss: '#1b4c42',
     treeTrunkHex: 0x4b3b30,
-    hillHex: 0x14383b,
-    hillTopHex: 0x1b4e4c,
-    hillCss: '#14383b',
-    hillTopCss: '#1b4e4c',
+    hillHex: 0x1c3d38,
+    hillTopHex: 0x254f46,
+    hillCss: '#1c3d38',
+    hillTopCss: '#254f46',
     waterHex: 0x123862,
     waterCss: '#123862',
     riverBankHex: 0x1d4245,
@@ -248,8 +275,10 @@ const MAP_PALETTES: Record<MapTimeOfDay, MapPaletteSpec> = {
     groundCss: '#2b2d42',
     highwayGroundHex: 0x282d3f,
     highwayGroundCss: '#282d3f',
-    countryGroundHex: 0x2c3c40,
-    countryGroundCss: '#2c3c40',
+    countryGroundHex: 0x314a3e,
+    countryGroundCss: '#314a3e',
+    meadowAltHex: 0x3b5848,
+    meadowAltCss: '#3b5848',
     roadHex: 0x34384c,
     roadCss: '#34384c',
     shoulderHex: 0x4d4e66,
@@ -262,23 +291,23 @@ const MAP_PALETTES: Record<MapTimeOfDay, MapPaletteSpec> = {
     routePrimaryCss: '#0A84FF',
     routeGlowHex: 0x60a5fa,
     routeGlowCss: '#60A5FA',
-    buildingHex: 0x3b3b56,
-    buildingAltHex: 0x544e6c,
-    buildingCss: '#3b3b56',
-    buildingShadedCss: '#2d2d44',
-    buildingRoofCss: '#655a78',
+    buildingHex: 0x3b3f5a,
+    buildingAltHex: 0x545472,
+    buildingCss: '#3b3f5a',
+    buildingShadedCss: '#2d3149',
+    buildingRoofCss: '#656280',
     parkHex: 0x2e6150,
     parkCss: '#2e6150',
-    treeFoliageHex: 0x3d785b,
-    treeFoliageCss: '#3d785b',
+    treeFoliageHex: 0x315c45,
+    treeFoliageCss: '#315c45',
     treeTrunkHex: 0x5f4536,
-    hillHex: 0x3d5c4e,
-    hillTopHex: 0x5b7c5b,
-    hillCss: '#3d5c4e',
-    hillTopCss: '#5b7c5b',
+    hillHex: 0x3d5c48,
+    hillTopHex: 0x557653,
+    hillCss: '#3d5c48',
+    hillTopCss: '#557653',
     waterHex: 0x40547c,
     waterCss: '#40547c',
-    riverBankHex: 0x5c6858,
+    riverBankHex: 0x536652,
     fenceHex: 0x9c7656,
     fenceCss: '#9c7656',
     barnHex: 0xb84c45,
@@ -312,8 +341,10 @@ const MAP_PALETTES: Record<MapTimeOfDay, MapPaletteSpec> = {
     groundCss: '#e4e9ef',
     highwayGroundHex: 0xdde5e2,
     highwayGroundCss: '#dde5e2',
-    countryGroundHex: 0xd6e7d1,
-    countryGroundCss: '#d6e7d1',
+    countryGroundHex: 0x9bc28a,
+    countryGroundCss: '#9bc28a',
+    meadowAltHex: 0x87b377,
+    meadowAltCss: '#87b377',
     roadHex: 0x4a5260,
     roadCss: '#4a5260',
     shoulderHex: 0xcbd5e1,
@@ -331,18 +362,18 @@ const MAP_PALETTES: Record<MapTimeOfDay, MapPaletteSpec> = {
     buildingCss: '#c6cfdb',
     buildingShadedCss: '#b4bfd0',
     buildingRoofCss: '#dce2ea',
-    parkHex: 0x9ecf86,
-    parkCss: '#9ecf86',
-    treeFoliageHex: 0x7eb868,
-    treeFoliageCss: '#7eb868',
+    parkHex: 0x7cb56b,
+    parkCss: '#7cb56b',
+    treeFoliageHex: 0x467948,
+    treeFoliageCss: '#467948',
     treeTrunkHex: 0x7b5e46,
-    hillHex: 0xa7d694,
-    hillTopHex: 0x8cc47b,
-    hillCss: '#a7d694',
-    hillTopCss: '#8cc47b',
-    waterHex: 0x64b5f6,
-    waterCss: '#64b5f6',
-    riverBankHex: 0xc8ddb9,
+    hillHex: 0x6f9e64,
+    hillTopHex: 0x598752,
+    hillCss: '#6f9e64',
+    hillTopCss: '#598752',
+    waterHex: 0x5daee8,
+    waterCss: '#5daee8',
+    riverBankHex: 0x8fb97d,
     fenceHex: 0xb08962,
     fenceCss: '#b08962',
     barnHex: 0xc94a42,
@@ -819,56 +850,233 @@ class BiomeRouteGraph {
   findUpcomingTurn(
     sRaw: number
   ): { direction: UpcomingTurnDirection; distanceMeters: number; streetName: string } {
-    const s = Math.max(0, sRaw);
-    this.ensureLength(s + 110);
-    let lo = 0;
-    let hi = this.segments.length - 1;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (this.segments[mid].endS < s) lo = mid + 1;
-      else hi = mid;
-    }
+    return computeUnifiedLookaheadTurn(this, sRaw);
+  }
+}
 
-    const cur = this.segments[lo];
-    if (cur.kind !== 'straight') {
-      const dir: UpcomingTurnDirection = cur.turnAngle < 0 ? 'left' : 'right';
-      const nextSeg = this.segments[Math.min(this.segments.length - 1, lo + 1)];
+export function computeUnifiedLookaheadTurn(
+  route: BiomeRouteGraph,
+  sRaw: number
+): { direction: UpcomingTurnDirection; distanceMeters: number; streetName: string } {
+  const s = Math.max(0, sRaw);
+  route.ensureLength(s + 110);
+  const segCount = route.getSegmentCount();
+  let lo = 0;
+  let hi = Math.max(0, segCount - 1);
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (route.getSegment(mid).endS < s) lo = mid + 1;
+    else hi = mid;
+  }
+
+  const cur = route.getSegment(lo);
+  const nextSeg = route.getSegment(Math.min(segCount - 1, lo + 1));
+
+  if (cur.kind !== 'straight') {
+    const remainingCurve = cur.endS - s;
+    if (remainingCurve > 3.5) {
       return {
-        direction: dir,
-        distanceMeters: Math.max(5, Math.round((cur.endS - s) * 2)),
-        streetName: nextSeg.streetName,
+        direction: cur.turnAngle < 0 ? 'left' : 'right',
+        distanceMeters: Math.max(5, Math.round(remainingCurve * 2)),
+        streetName: nextSeg ? nextSeg.streetName : cur.streetName,
       };
     }
+    if (nextSeg && nextSeg.kind !== 'straight' && nextSeg.startS - s <= 34) {
+      const afterTurn = route.getSegment(Math.min(segCount - 1, lo + 2));
+      return {
+        direction: nextSeg.turnAngle < 0 ? 'left' : 'right',
+        distanceMeters: Math.max(10, Math.round(Math.max(0, nextSeg.startS - s) * 4)),
+        streetName: afterTurn ? afterTurn.streetName : nextSeg.streetName,
+      };
+    }
+    return {
+      direction: 'straight',
+      distanceMeters: 150,
+      streetName: nextSeg ? nextSeg.streetName : cur.streetName,
+    };
+  }
 
-    const nextSeg = this.segments[Math.min(this.segments.length - 1, lo + 1)];
-    if (nextSeg && nextSeg.kind !== 'straight') {
-      const dist = Math.max(0, nextSeg.startS - s);
-      const afterTurn = this.segments[Math.min(this.segments.length - 1, lo + 2)];
+  if (nextSeg && nextSeg.kind !== 'straight') {
+    const dist = Math.max(0, nextSeg.startS - s);
+    if (dist <= 34) {
+      const afterTurn = route.getSegment(Math.min(segCount - 1, lo + 2));
       return {
         direction: nextSeg.turnAngle < 0 ? 'left' : 'right',
         distanceMeters: Math.max(10, Math.round(dist * 4)),
         streetName: afterTurn ? afterTurn.streetName : nextSeg.streetName,
       };
     }
-
     return {
       direction: 'straight',
-      distanceMeters: 150,
+      distanceMeters: Math.max(40, Math.round(dist * 4)),
       streetName: cur.streetName,
     };
   }
+
+  return {
+    direction: 'straight',
+    distanceMeters: 150,
+    streetName: cur.streetName,
+  };
+}
+
+const GANTRY_STOP_WORDS = new Set([
+  'the', 'and', 'for', 'that', 'this', 'with', 'from', 'into', 'your', 'you',
+  'are', 'was', 'were', 'been', 'have', 'just', 'like', 'when', 'what', 'where',
+  'here', 'there', 'they', 'them', 'then', 'than', 'will', 'would', 'could',
+  'should', 'about', 'around', 'through', 'under', 'over', 'again', 'still',
+  'even', 'only', 'very', 'much', 'more', 'most', 'some', 'such', 'every',
+  'each', 'all', 'not', 'but', 'out', 'off', 'now', 'its', 'our', 'his', 'her',
+  'she', 'him', 'cant', 'dont', 'wont', 'into', 'onto', 'upon',
+]);
+
+function extractLyricSectionAndKeywords(
+  lyrics: Lyrics | null | undefined,
+  gantryIndex: number
+): { section: string; primaryKeyword: string; secondaryKeyword: string } {
+  let section = gantryIndex % 3 === 0 ? 'CHORUS' : gantryIndex % 3 === 1 ? 'VERSE' : 'BRIDGE';
+  let primaryKeyword = '';
+  let secondaryKeyword = '';
+
+  if (lyrics && lyrics.lines.length > 0) {
+    const freq = new Map<string, number>();
+    const keywords: string[] = [];
+    const seenKw = new Set<string>();
+    const lineLimit = Math.min(48, lyrics.lines.length);
+
+    for (let i = 0; i < lineLimit; i++) {
+      const raw = (lyrics.lines[i].text || '').trim();
+      if (!raw) continue;
+      const lower = raw.toLowerCase();
+      freq.set(lower, (freq.get(lower) ?? 0) + 1);
+
+      const tokens = raw.replace(/[^a-z0-9\s'-]/gi, ' ').split(/\s+/);
+      for (let t = 0; t < tokens.length; t++) {
+        const clean = tokens[t].trim();
+        const lc = clean.toLowerCase();
+        if (clean.length >= 4 && !GANTRY_STOP_WORDS.has(lc) && !seenKw.has(lc)) {
+          seenKw.add(lc);
+          keywords.push(clean.toUpperCase());
+        }
+      }
+    }
+
+    const lineSample = lyrics.lines[((gantryIndex % lineLimit) + lineLimit) % lineLimit];
+    if (lineSample) {
+      const count = freq.get((lineSample.text || '').trim().toLowerCase()) ?? 1;
+      if (count >= 2) section = 'CHORUS';
+      else if (gantryIndex % 5 === 4) section = 'BRIDGE';
+      else section = `VERSE ${((gantryIndex % 2) + 1)}`;
+    }
+
+    if (keywords.length > 0) {
+      const i1 = ((gantryIndex % keywords.length) + keywords.length) % keywords.length;
+      const i2 = ((gantryIndex + 2) % keywords.length + keywords.length) % keywords.length;
+      primaryKeyword = keywords[i1];
+      secondaryKeyword = keywords[i2];
+      if (i1 + 1 < keywords.length && primaryKeyword.length <= 8 && keywords[i1 + 1].length <= 8) {
+        primaryKeyword = `${primaryKeyword} ${keywords[i1 + 1]}`;
+      }
+    }
+  }
+
+  return { section, primaryKeyword, secondaryKeyword };
+}
+
+export function buildHighwayGantryDescriptor(
+  gantryIndex: number,
+  distAhead: number,
+  track: StyleTrackMetadata | null | undefined,
+  lyrics: Lyrics | null | undefined,
+  bpm: number,
+  turnDirection: UpcomingTurnDirection
+): HighwayGantryDescriptor {
+  const safeDist = Number.isFinite(distAhead) ? Math.max(0, distAhead) : 32;
+  const distanceLabel =
+    safeDist > 68
+      ? '0.8 MI'
+      : safeDist > 46
+      ? '0.4 MI'
+      : safeDist > 24
+      ? '0.2 MI'
+      : safeDist > 10
+      ? '0.1 MI'
+      : 'EXIT NOW';
+  const arrowGlyph =
+    turnDirection === 'left' ? '↖' : turnDirection === 'right' ? '↗' : '↑';
+
+  const roundedBpm = Math.max(
+    50,
+    Math.min(
+      240,
+      Math.round(
+        Number.isFinite(bpm) && bpm > 0
+          ? bpm
+          : typeof track?.bpm === 'number' && Number.isFinite(track.bpm) && track.bpm > 0
+          ? track.bpm
+          : 120
+      )
+    )
+  );
+  const rawTitle = (track?.title || '').trim();
+  const rawArtist = (track?.artist || '').trim();
+  const rawAlbum = (track?.album || '').trim();
+  const trackTitleUpper = (rawTitle || 'NIGHT DRIVE').toUpperCase().slice(0, 22);
+  const artistUpper = (rawArtist || rawAlbum || 'LIVE ROUTE').toUpperCase().slice(0, 22);
+
+  const { section, primaryKeyword, secondaryKeyword } = extractLyricSectionAndKeywords(
+    lyrics,
+    Math.max(0, gantryIndex)
+  );
+  const exitNum = 12 + ((Math.max(0, gantryIndex) * 7) % 80);
+  const mode = ((gantryIndex % 4) + 4) % 4;
+
+  if (mode === 0) {
+    return {
+      shield: 'I-280',
+      header: `NORTH · ${section}`,
+      destination: trackTitleUpper,
+      distanceLabel,
+      arrowGlyph,
+    };
+  }
+  if (mode === 1) {
+    return {
+      shield: 'US 101',
+      header: `EXPRESS · ${roundedBpm} BPM`,
+      destination: artistUpper,
+      distanceLabel,
+      arrowGlyph,
+    };
+  }
+  if (mode === 2) {
+    return {
+      shield: 'I-280',
+      header: `${section} · EXIT ${exitNum}`,
+      destination: (primaryKeyword || rawAlbum.toUpperCase() || trackTitleUpper).slice(0, 22),
+      distanceLabel,
+      arrowGlyph,
+    };
+  }
+  return {
+    shield: 'SR-1',
+    header: `NEXT · ${roundedBpm} BPM`,
+    destination: (secondaryKeyword || trackTitleUpper).slice(0, 22),
+    distanceLabel,
+    arrowGlyph,
+  };
 }
 
 // ---------------------------------------------------------------------------
 // Pre-allocated Pool Constants
 // ---------------------------------------------------------------------------
 
-const ROAD_SEGMENTS = 72;
+const ROAD_SEGMENTS = 96;
 const ROAD_LOOK_BACK = 22.0;
 const ROAD_LOOK_AHEAD = 112.0;
 const ROAD_SPAN = ROAD_LOOK_BACK + ROAD_LOOK_AHEAD;
 
-const LANE_DASH_COUNT = 66; // up to 3 lanes x 22 dashes
+const LANE_DASH_COUNT = 84; // up to 4 lanes x 21 dashes
 const CHEVRON_COUNT = 20;
 const CROSSWALK_STRIPE_COUNT = 48;
 const TRAFFIC_LIGHT_COUNT = 16;
@@ -879,6 +1087,7 @@ const CITY_BLOCK_COUNT = 156;
 const CITY_WINDOW_COUNT = 180;
 const CITY_PARK_COUNT = 28;
 const CITY_TREE_COUNT = 64;
+const NIGHT_STAR_COUNT = 120;
 
 // Highway pools
 const HIGHWAY_OVERPASS_COUNT = 4;
@@ -889,13 +1098,14 @@ const HIGHWAY_TREE_COUNT = 96;
 
 // Countryside pools
 const COUNTRY_HILL_COUNT = 48;
+const COUNTRY_MEADOW_COUNT = 44;
 const COUNTRY_TREE_COUNT = 96;
 const COUNTRY_FENCE_COUNT = 72;
 const COUNTRY_COTTAGE_COUNT = 16;
 
 const ROUTE_CLEARANCE_SAMPLES = 52;
 const MAX_PROJECTED_CALLOUTS = 4;
-const HIGHWAY_LANE_OFFSETS: readonly number[] = [-2.65, 0, 2.65];
+const HIGHWAY_LANE_OFFSETS: readonly number[] = [-3.25, -1.75, 1.75, 3.25];
 
 interface ThreeMapsState {
   readonly canvas: HTMLCanvasElement;
@@ -904,6 +1114,11 @@ interface ThreeMapsState {
   readonly fog: THREE.FogExp2;
   readonly camera: THREE.PerspectiveCamera;
   readonly skyTextures: Record<MapTimeOfDay, THREE.CanvasTexture | null>;
+  readonly dynamicSkyCanvas: HTMLCanvasElement | null;
+  readonly dynamicSkyCtx: CanvasRenderingContext2D | null;
+  readonly dynamicSkyTexture: THREE.CanvasTexture | null;
+  readonly nightStarsPoints: THREE.Points;
+  readonly nightStarsMat: THREE.PointsMaterial;
   readonly sunLight: THREE.DirectionalLight;
   readonly hemiLight: THREE.HemisphereLight;
   readonly groundMesh: THREE.Mesh;
@@ -942,6 +1157,8 @@ interface ThreeMapsState {
   readonly crosswalkMat: THREE.MeshBasicMaterial;
   readonly cityBlocksMesh: THREE.InstancedMesh;
   readonly cityBlocksMat: THREE.MeshLambertMaterial;
+  readonly citySetbacksMesh: THREE.InstancedMesh;
+  readonly citySetbacksMat: THREE.MeshLambertMaterial;
   readonly cityRoofsMesh: THREE.InstancedMesh;
   readonly cityRoofsMat: THREE.MeshLambertMaterial;
   readonly cityWindowsMesh: THREE.InstancedMesh;
@@ -963,7 +1180,12 @@ interface ThreeMapsState {
   readonly overpassPillarMesh: THREE.InstancedMesh;
   readonly highwayGantryBeamMesh: THREE.InstancedMesh;
   readonly highwaySignPoles: THREE.InstancedMesh;
-  readonly highwaySignBoards: THREE.InstancedMesh;
+  readonly highwaySignBoardMeshes: THREE.Mesh[];
+  readonly highwaySignBoardMats: THREE.MeshBasicMaterial[];
+  readonly highwaySignCanvases: Array<HTMLCanvasElement | null>;
+  readonly highwaySignCtxs: Array<CanvasRenderingContext2D | null>;
+  readonly highwaySignTextures: Array<THREE.CanvasTexture | null>;
+  readonly highwaySignKeys: string[];
   readonly highwayExitRampMesh: THREE.InstancedMesh;
   readonly highwayExitRailMesh: THREE.InstancedMesh;
   readonly highwayGuardMesh: THREE.InstancedMesh;
@@ -972,6 +1194,8 @@ interface ThreeMapsState {
   readonly highwayTreesCrownMat: THREE.MeshLambertMaterial;
   // Biome 3: Countryside
   readonly countryGroup: THREE.Group;
+  readonly countryMeadowsMesh: THREE.InstancedMesh;
+  readonly countryMeadowsMat: THREE.MeshLambertMaterial;
   readonly riverGeo: THREE.BufferGeometry;
   readonly riverPosArr: Float32Array;
   readonly riverMat: THREE.MeshBasicMaterial;
@@ -996,6 +1220,98 @@ interface ThreeMapsState {
   readonly disposables: Array<{ dispose: () => void }>;
 }
 
+function lerpNum(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+function lerpHexIntoColor(hexA: number, hexB: number, t: number, out: THREE.Color): THREE.Color {
+  const rA = (hexA >> 16) & 255;
+  const gA = (hexA >> 8) & 255;
+  const bA = hexA & 255;
+  const rB = (hexB >> 16) & 255;
+  const gB = (hexB >> 8) & 255;
+  const bB = hexB & 255;
+  out.setRGB(
+    lerpNum(rA, rB, t) / 255,
+    lerpNum(gA, gB, t) / 255,
+    lerpNum(bA, bB, t) / 255
+  );
+  return out;
+}
+
+function lerpHexCss(hexA: number, hexB: number, t: number): string {
+  if (t <= 0.001) return `#${hexA.toString(16).padStart(6, '0')}`;
+  if (t >= 0.999) return `#${hexB.toString(16).padStart(6, '0')}`;
+  const r = Math.round(lerpNum((hexA >> 16) & 255, (hexB >> 16) & 255, t));
+  const g = Math.round(lerpNum((hexA >> 8) & 255, (hexB >> 8) & 255, t));
+  const b = Math.round(lerpNum(hexA & 255, hexB & 255, t));
+  return `rgb(${r}, ${g}, ${b})`;
+}
+
+function parseHexNumber(css: string): number {
+  const m = /^#([0-9a-f]{6})$/i.exec(css.trim());
+  return m ? parseInt(m[1], 16) : 0x1b2538;
+}
+
+function paintSkyGradientToCanvas(
+  g: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  palA: MapPaletteSpec,
+  palB: MapPaletteSpec,
+  blendT: number,
+  timeA: MapTimeOfDay,
+  timeB: MapTimeOfDay
+): void {
+  const topCss = lerpHexCss(parseHexNumber(palA.skyTop), parseHexNumber(palB.skyTop), blendT);
+  const midCss = lerpHexCss(parseHexNumber(palA.skyMid), parseHexNumber(palB.skyMid), blendT);
+  const horCss = lerpHexCss(parseHexNumber(palA.skyHorizon), parseHexNumber(palB.skyHorizon), blendT);
+  const fogCss = lerpHexCss(palA.fogHex, palB.fogHex, blendT);
+
+  const grad = g.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0, topCss);
+  grad.addColorStop(0.42, midCss);
+  grad.addColorStop(0.62, horCss);
+  grad.addColorStop(0.76, fogCss);
+  grad.addColorStop(1, fogCss);
+  g.fillStyle = grad;
+  g.fillRect(0, 0, w, h);
+
+  const sunsetFactor =
+    (timeA === 'sunset' ? 1 - blendT : 0) + (timeB === 'sunset' ? blendT : 0);
+  if (sunsetFactor > 0.02) {
+    const sunGrad = g.createRadialGradient(w * 0.5, h * 0.58, 2, w * 0.5, h * 0.58, w * 0.54);
+    sunGrad.addColorStop(0, `rgba(255, 232, 188, ${(0.72 * sunsetFactor).toFixed(3)})`);
+    sunGrad.addColorStop(0.48, `rgba(251, 156, 84, ${(0.30 * sunsetFactor).toFixed(3)})`);
+    sunGrad.addColorStop(1, 'rgba(251, 156, 84, 0)');
+    g.fillStyle = sunGrad;
+    g.fillRect(0, h * 0.25, w, h * 0.62);
+  }
+
+  const nightFactor =
+    (timeA === 'night' ? 1 - blendT : 0) + (timeB === 'night' ? blendT : 0);
+  if (nightFactor > 0.02) {
+    g.save();
+    g.fillStyle = `rgba(226, 232, 240, ${(0.55 * nightFactor).toFixed(3)})`;
+    for (let s = 0; s < 16; s++) {
+      const sh = hashUint(s * 97 + 13);
+      const sx = (sh % (w - 4)) + 2;
+      const sy = ((sh >> 8) % Math.max(8, Math.round(h * 0.44))) + 3;
+      const sr = (sh & 1) === 0 ? 1.1 : 0.7;
+      g.fillRect(sx, sy, sr, sr);
+    }
+    // Subtle distant horizon skyline silhouette
+    g.fillStyle = `rgba(14, 21, 36, ${(0.45 * nightFactor).toFixed(3)})`;
+    const horizonBase = Math.round(h * 0.62);
+    for (let b = 0; b < 8; b++) {
+      const bh = 4 + (hashUint(b * 37 + 5) % 9);
+      const bw = Math.max(4, Math.round(w / 8));
+      g.fillRect(b * bw, horizonBase - bh, bw - 1, bh);
+    }
+    g.restore();
+  }
+}
+
 function createSkyGradientTexture(
   palette: MapPaletteSpec,
   timeOfDay: MapTimeOfDay
@@ -1009,26 +1325,49 @@ function createSkyGradientTexture(
   const g = c.getContext('2d');
   if (!g) return null;
 
-  const grad = g.createLinearGradient(0, 0, 0, 128);
-  grad.addColorStop(0, palette.skyTop);
-  grad.addColorStop(0.42, palette.skyMid);
-  grad.addColorStop(0.62, palette.skyHorizon);
-  const fogHexStr = `#${palette.fogHex.toString(16).padStart(6, '0')}`;
-  grad.addColorStop(0.76, fogHexStr);
-  grad.addColorStop(1, fogHexStr);
-  g.fillStyle = grad;
-  g.fillRect(0, 0, 64, 128);
+  paintSkyGradientToCanvas(g, 64, 128, palette, palette, 1, timeOfDay, timeOfDay);
 
-  if (timeOfDay === 'sunset') {
-    const sunGrad = g.createRadialGradient(32, 74, 2, 32, 74, 34);
-    sunGrad.addColorStop(0, 'rgba(255, 232, 188, 0.72)');
-    sunGrad.addColorStop(0.48, 'rgba(251, 156, 84, 0.30)');
-    sunGrad.addColorStop(1, 'rgba(251, 156, 84, 0)');
-    g.fillStyle = sunGrad;
-    g.fillRect(0, 32, 64, 80);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function createCityWindowGridTexture(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined' || typeof document.createElement !== 'function') {
+    return null;
+  }
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 128;
+  const g = c.getContext('2d');
+  if (!g) return null;
+
+  g.fillStyle = '#000000';
+  g.fillRect(0, 0, 128, 128);
+
+  const cols = 8;
+  const rows = 12;
+  const cellW = 128 / cols;
+  const cellH = 128 / rows;
+  for (let r = 1; r < rows - 1; r++) {
+    for (let col = 0; col < cols; col++) {
+      const h = hashUint(r * 131 + col * 19 + 7);
+      if (h % 5 === 0) continue;
+      const lum = 140 + (h % 115);
+      g.fillStyle = `rgb(${lum}, ${Math.round(lum * 0.96)}, ${Math.round(lum * 0.88)})`;
+      g.fillRect(
+        Math.round(col * cellW + 3),
+        Math.round(r * cellH + 2.5),
+        Math.max(4, Math.round(cellW - 6)),
+        Math.max(3, Math.round(cellH - 5))
+      );
+    }
   }
 
   const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
   return tex;
@@ -1064,50 +1403,67 @@ function createRouteShieldTexture(label: string): THREE.CanvasTexture | null {
   return tex;
 }
 
-function createHighwayGantryTexture(): THREE.CanvasTexture | null {
-  if (typeof document === 'undefined' || typeof document.createElement !== 'function') {
-    return null;
-  }
-  const c = document.createElement('canvas');
-  c.width = 512;
-  c.height = 176;
-  const g = c.getContext('2d');
-  if (!g) return null;
+function paintHighwayGantryCanvas(
+  g: CanvasRenderingContext2D,
+  desc: HighwayGantryDescriptor
+): void {
+  const w = 512;
+  const h = 160;
+  g.clearRect(0, 0, w, h);
 
-  g.clearRect(0, 0, 512, 176);
-  drawRoundedRectPath(g, 6, 6, 500, 164, 18);
-  g.fillStyle = '#0c6b43';
+  drawRoundedRectPath(g, 6, 6, w - 12, h - 12, 16);
+  g.fillStyle = '#0b6640';
   g.fill();
-  g.lineWidth = 5;
+  g.lineWidth = 4.5;
   g.strokeStyle = '#f8fafc';
   g.stroke();
 
-  // Interstate shield badge on left
-  drawRoundedRectPath(g, 24, 28, 124, 62, 14);
+  // Interstate shield badge on left (generous vertical clearance)
+  drawRoundedRectPath(g, 24, 22, 118, 52, 12);
   g.fillStyle = '#0A84FF';
   g.fill();
-  g.lineWidth = 3;
+  g.lineWidth = 2.5;
   g.strokeStyle = '#ffffff';
   g.stroke();
 
   g.fillStyle = '#ffffff';
   g.textAlign = 'center';
   g.textBaseline = 'middle';
-  g.font = "800 30px 'SF Pro Display', -apple-system, BlinkMacSystemFont, sans-serif";
-  g.fillText('I-280', 86, 61);
+  g.font = "800 26px 'SF Pro Display', -apple-system, BlinkMacSystemFont, sans-serif";
+  g.fillText(desc.shield, 83, 49, 106);
+
+  // Header row (clean inner vertical clearance from top edge & steel truss)
+  g.textAlign = 'left';
+  g.fillStyle = '#f8fafc';
+  g.font = "800 28px 'SF Pro Display', -apple-system, BlinkMacSystemFont, sans-serif";
+  g.fillText(desc.header, 160, 49, 324);
+
+  // Divider hairline
+  g.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+  g.lineWidth = 1.5;
+  g.beginPath();
+  g.moveTo(24, 88);
+  g.lineTo(w - 24, 88);
+  g.stroke();
+
+  // Bottom row: Song/Lyric Destination + Arrow + Right-aligned distance badge
+  const distText = `${desc.arrowGlyph}  ${desc.distanceLabel}`;
+  g.font = "800 24px 'SF Pro Display', -apple-system, BlinkMacSystemFont, sans-serif";
+  const distPillW = Math.min(164, Math.max(106, g.measureText(distText).width + 26));
+  const distPillX = w - 24 - distPillW;
+
+  drawRoundedRectPath(g, distPillX, 101, distPillW, 38, 10);
+  g.fillStyle = 'rgba(15, 23, 42, 0.42)';
+  g.fill();
+
+  g.fillStyle = '#fde68a';
+  g.textAlign = 'center';
+  g.fillText(distText, distPillX + distPillW * 0.5, 121, distPillW - 14);
 
   g.textAlign = 'left';
-  g.font = "800 36px 'SF Pro Display', -apple-system, BlinkMacSystemFont, sans-serif";
-  g.fillText('NORTH  ·  EXIT 42', 168, 58);
-
-  g.fillStyle = 'rgba(241, 245, 249, 0.92)';
-  g.font = "700 28px 'SF Pro Display', -apple-system, BlinkMacSystemFont, sans-serif";
-  g.fillText('BAYSHORE  ↗   0.4 MI', 28, 128);
-
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
-  return tex;
+  g.fillStyle = '#ffffff';
+  g.font = "700 26px 'SF Pro Display', -apple-system, BlinkMacSystemFont, sans-serif";
+  g.fillText(desc.destination, 26, 121, Math.max(120, distPillX - 38));
 }
 
 function createRibbonGeometry(segments: number): {
@@ -1192,6 +1548,9 @@ export class Maps3DScene {
     distanceToTurnMeters: 120,
     upcomingStreetName: BIOME_CAMERA_SPECS.cityscape.defaultStreet,
     routeShieldLabel: BIOME_CAMERA_SPECS.cityscape.shieldLabel,
+    transitionProgress: 1,
+    previousBiome: 'cityscape',
+    previousTimeOfDay: 'night',
   };
   private cachedTrackKey = '';
   private cachedLyricsRef: Lyrics | null = null;
@@ -1202,7 +1561,35 @@ export class Maps3DScene {
   private cachedBpmBucket = -1;
   private appliedBiome: MapBiomeKind | null = null;
   private appliedTimeOfDay: MapTimeOfDay | null = null;
+  private appliedFromTimeOfDay: MapTimeOfDay | null = null;
+  private appliedTransitionT = -1;
   private activePoseBiome: MapBiomeKind = 'cityscape';
+
+  private hasInitializedEnv = false;
+  private transitionActive = false;
+  private transitionElapsed = 1.1;
+  private readonly transitionDuration = 1.1;
+  private fromBiome: MapBiomeKind = 'cityscape';
+  private fromTimeOfDay: MapTimeOfDay = 'night';
+  private fromCamDist = BIOME_CAMERA_SPECS.cityscape.distance;
+  private fromCamHeight = BIOME_CAMERA_SPECS.cityscape.height;
+  private fromCamFov = BIOME_CAMERA_SPECS.cityscape.fov;
+  private fromLookAhead = BIOME_CAMERA_SPECS.cityscape.lookAhead;
+  private fromLookY = BIOME_CAMERA_SPECS.cityscape.lookY;
+  private fromRoadHalfW = BIOME_CAMERA_SPECS.cityscape.roadHalfW;
+  private fromShoulderExtraW = BIOME_CAMERA_SPECS.cityscape.shoulderExtraW;
+  private fromRouteHalfW = BIOME_CAMERA_SPECS.cityscape.routeHalfW;
+  private curCamDist = BIOME_CAMERA_SPECS.cityscape.distance;
+  private curCamHeight = BIOME_CAMERA_SPECS.cityscape.height;
+  private curCamFov = BIOME_CAMERA_SPECS.cityscape.fov;
+  private curLookAhead = BIOME_CAMERA_SPECS.cityscape.lookAhead;
+  private curLookY = BIOME_CAMERA_SPECS.cityscape.lookY;
+  private curRoadHalfW = BIOME_CAMERA_SPECS.cityscape.roadHalfW;
+  private curShoulderExtraW = BIOME_CAMERA_SPECS.cityscape.shoulderExtraW;
+  private curRouteHalfW = BIOME_CAMERA_SPECS.cityscape.routeHalfW;
+  private displayBiome: MapBiomeKind = 'cityscape';
+  private currentTrackRef: StyleTrackMetadata | null = null;
+  private currentBpmVal = 108;
 
   private milestones: MapRoadMilestone[] = [];
 
@@ -1220,6 +1607,8 @@ export class Maps3DScene {
   private readonly dummy = new THREE.Object3D();
   private readonly tmpVec = new THREE.Vector3();
   private readonly tmpColor = new THREE.Color();
+  private readonly tmpColorA = new THREE.Color();
+  private readonly tmpColorB = new THREE.Color();
   private readonly tmpRouteSample: RouteSample = {
     x: 0,
     z: 18,
@@ -1267,6 +1656,24 @@ export class Maps3DScene {
     return this.env;
   }
 
+  getTransitionState(): MapTransitionState {
+    const rawT = this.transitionActive
+      ? clamp01(this.transitionElapsed / Math.max(0.01, this.transitionDuration))
+      : 1;
+    const progress = rawT * rawT * (3 - 2 * rawT);
+    return {
+      active: this.transitionActive,
+      progress,
+      fromBiome: this.fromBiome,
+      toBiome: this.env.biome,
+      fromTimeOfDay: this.fromTimeOfDay,
+      toTimeOfDay: this.env.timeOfDay,
+      currentCameraDistance: this.curCamDist,
+      currentCameraHeight: this.curCamHeight,
+      currentCameraFov: this.curCamFov,
+    };
+  }
+
   getCarPose(): { x: number; z: number; heading: number; travelDistance: number } {
     return {
       x: this.smoothedCarX,
@@ -1290,6 +1697,12 @@ export class Maps3DScene {
     this.smoothedCarBank = 0;
     this.chaseHeading = this.tmpRouteSample.heading;
     this.activePoseBiome = this.env.biome;
+    this.displayBiome = this.env.biome;
+    this.hasInitializedEnv = false;
+    this.transitionActive = false;
+    this.transitionElapsed = this.transitionDuration;
+    this.appliedTransitionT = -1;
+    this.appliedFromTimeOfDay = null;
     this.beatPulse = 0;
     this.lastTimeSec = -1;
     this.cachedTrackKey = '';
@@ -1312,6 +1725,8 @@ export class Maps3DScene {
     this.threeAttempted = false;
     this.appliedBiome = null;
     this.appliedTimeOfDay = null;
+    this.appliedFromTimeOfDay = null;
+    this.appliedTransitionT = -1;
   }
 
   private ensureThreeInitialized(): void {
@@ -1367,7 +1782,57 @@ export class Maps3DScene {
     if (skyTextures.night) trackDisp(skyTextures.night);
     if (skyTextures.sunset) trackDisp(skyTextures.sunset);
     if (skyTextures.day) trackDisp(skyTextures.day);
+
+    const dynamicSkyCanvas = document.createElement('canvas');
+    dynamicSkyCanvas.width = 64;
+    dynamicSkyCanvas.height = 128;
+    const dynamicSkyCtx = dynamicSkyCanvas.getContext('2d');
+    let dynamicSkyTexture: THREE.CanvasTexture | null = null;
+    if (dynamicSkyCtx) {
+      paintSkyGradientToCanvas(
+        dynamicSkyCtx,
+        64,
+        128,
+        MAP_PALETTES.night,
+        MAP_PALETTES.night,
+        1,
+        'night',
+        'night'
+      );
+      dynamicSkyTexture = new THREE.CanvasTexture(dynamicSkyCanvas);
+      dynamicSkyTexture.colorSpace = THREE.SRGBColorSpace;
+      dynamicSkyTexture.needsUpdate = true;
+      trackDisp(dynamicSkyTexture);
+    }
     scene.background = skyTextures.night ?? new THREE.Color(MAP_PALETTES.night.fogHex);
+
+    // Subtle upper-sky starfield visible in Night modes
+    const starPositions = new Float32Array(NIGHT_STAR_COUNT * 3);
+    for (let i = 0; i < NIGHT_STAR_COUNT; i++) {
+      const h = hashUint(i * 199 + 31);
+      const az = (((h & 1023) / 1023) * Math.PI * 2);
+      const el = 0.24 + (((h >> 10) & 255) / 255) * 0.56;
+      const rad = 148 + ((h >> 18) & 15);
+      starPositions[i * 3] = Math.cos(az) * Math.cos(el) * rad;
+      starPositions[i * 3 + 1] = Math.sin(el) * rad;
+      starPositions[i * 3 + 2] = Math.sin(az) * Math.cos(el) * rad;
+    }
+    const nightStarsGeo = trackDisp(new THREE.BufferGeometry());
+    nightStarsGeo.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
+    const nightStarsMat = trackDisp(
+      new THREE.PointsMaterial({
+        color: 0xe2e8f0,
+        size: 1.45,
+        sizeAttenuation: false,
+        transparent: true,
+        opacity: 0.72,
+        depthWrite: false,
+        fog: false,
+      })
+    );
+    const nightStarsPoints = new THREE.Points(nightStarsGeo, nightStarsMat);
+    nightStarsPoints.frustumCulled = false;
+    scene.add(nightStarsPoints);
 
     const initCam = BIOME_CAMERA_SPECS.cityscape;
     const camera = new THREE.PerspectiveCamera(
@@ -1396,22 +1861,36 @@ export class Maps3DScene {
     const groundMat = trackDisp(new THREE.MeshLambertMaterial({ color: MAP_PALETTES.night.groundHex }));
     const groundMesh = new THREE.Mesh(groundGeo, groundMat);
     groundMesh.rotation.x = -Math.PI * 0.5;
-    groundMesh.position.set(0, -0.02, 0);
+    groundMesh.position.set(0, -0.04, 0);
     scene.add(groundMesh);
 
     // Turning 2D XZ Road Shoulder, Asphalt & Glowing Apple Blue Route Ribbon
     const shoulder = createRibbonGeometry(ROAD_SEGMENTS);
     trackDisp(shoulder.geo);
     const shoulderMat = trackDisp(
-      new THREE.MeshLambertMaterial({ color: MAP_PALETTES.night.shoulderHex })
+      new THREE.MeshLambertMaterial({
+        color: MAP_PALETTES.night.shoulderHex,
+        polygonOffset: true,
+        polygonOffsetFactor: 2,
+        polygonOffsetUnits: 2,
+      })
     );
     const shoulderMesh = new THREE.Mesh(shoulder.geo, shoulderMat);
+    shoulderMesh.renderOrder = 1;
     scene.add(shoulderMesh);
 
     const road = createRibbonGeometry(ROAD_SEGMENTS);
     trackDisp(road.geo);
-    const roadMat = trackDisp(new THREE.MeshLambertMaterial({ color: MAP_PALETTES.night.roadHex }));
+    const roadMat = trackDisp(
+      new THREE.MeshLambertMaterial({
+        color: MAP_PALETTES.night.roadHex,
+        polygonOffset: true,
+        polygonOffsetFactor: 1,
+        polygonOffsetUnits: 1,
+      })
+    );
     const roadMesh = new THREE.Mesh(road.geo, roadMat);
+    roadMesh.renderOrder = 2;
     scene.add(roadMesh);
 
     const route = createRibbonGeometry(ROAD_SEGMENTS);
@@ -1420,10 +1899,15 @@ export class Maps3DScene {
       new THREE.MeshBasicMaterial({
         color: MAP_PALETTES.night.routePrimaryHex,
         transparent: true,
-        opacity: 0.92,
+        opacity: 0.94,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -3,
       })
     );
     const routeMesh = new THREE.Mesh(route.geo, routeMat);
+    routeMesh.renderOrder = 5;
     scene.add(routeMesh);
 
     const routeCore = createRibbonGeometry(ROAD_SEGMENTS);
@@ -1432,10 +1916,15 @@ export class Maps3DScene {
       new THREE.MeshBasicMaterial({
         color: MAP_PALETTES.night.routeGlowHex,
         transparent: true,
-        opacity: 0.88,
+        opacity: 0.92,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -4,
+        polygonOffsetUnits: -4,
       })
     );
     const routeCoreMesh = new THREE.Mesh(routeCore.geo, routeCoreMat);
+    routeCoreMesh.renderOrder = 6;
     scene.add(routeCoreMesh);
 
     // Multi-lane dashed lane dividers
@@ -1445,10 +1934,15 @@ export class Maps3DScene {
         color: MAP_PALETTES.night.laneDashHex,
         transparent: true,
         opacity: 0.82,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
       })
     );
     const laneDashMesh = new THREE.InstancedMesh(dashGeo, laneDashMat, LANE_DASH_COUNT);
     laneDashMesh.frustumCulled = false;
+    laneDashMesh.renderOrder = 3;
     scene.add(laneDashMesh);
 
     // Animated directional route chevrons
@@ -1456,10 +1950,19 @@ export class Maps3DScene {
     chevGeo.rotateX(-Math.PI * 0.5);
     chevGeo.scale(1.0, 0.14, 1.0);
     const chevronMat = trackDisp(
-      new THREE.MeshBasicMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0.9 })
+      new THREE.MeshBasicMaterial({
+        color: 0xe0f2fe,
+        transparent: true,
+        opacity: 0.92,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -5,
+        polygonOffsetUnits: -5,
+      })
     );
     const chevronMesh = new THREE.InstancedMesh(chevGeo, chevronMat, CHEVRON_COUNT);
     chevronMesh.frustumCulled = false;
+    chevronMesh.renderOrder = 7;
     scene.add(chevronMesh);
 
     // -----------------------------------------------------------------------
@@ -1585,7 +2088,8 @@ export class Maps3DScene {
     if (shieldTextures.highway) trackDisp(shieldTextures.highway);
     if (shieldTextures.countryside) trackDisp(shieldTextures.countryside);
 
-    const shieldGeo = trackDisp(new THREE.PlaneGeometry(2.35, 0.88));
+    // Raised & pulled closer behind sedan so route shield never clips the bottom viewport edge
+    const shieldGeo = trackDisp(new THREE.PlaneGeometry(2.05, 0.76));
     const shieldMat = trackDisp(
       new THREE.MeshBasicMaterial({
         map: shieldTextures.cityscape ?? undefined,
@@ -1595,8 +2099,9 @@ export class Maps3DScene {
       })
     );
     const shieldMesh = new THREE.Mesh(shieldGeo, shieldMat);
-    shieldMesh.position.set(0, 0.24, 2.75);
-    shieldMesh.rotation.x = -Math.PI * 0.34;
+    shieldMesh.position.set(0, 0.42, 1.92);
+    shieldMesh.rotation.x = -Math.PI * 0.28;
+    shieldMesh.renderOrder = 9;
     carGroup.add(shieldMesh);
 
     const haloGeo = trackDisp(new THREE.RingGeometry(1.08, 1.52, 28));
@@ -1621,7 +2126,7 @@ export class Maps3DScene {
     const poleMat = trackDisp(new THREE.MeshLambertMaterial({ color: 0x64748b }));
 
     // -----------------------------------------------------------------------
-    // BIOME 1: CITYSCAPE (Exact Pass 1 Architectural Blocks, Parks, Crosswalks)
+    // BIOME 1: CITYSCAPE (Multi-Tier Setback Towers, Window Grids, Parks, Crosswalks)
     // -----------------------------------------------------------------------
     const cityGroup = new THREE.Group();
 
@@ -1631,19 +2136,42 @@ export class Maps3DScene {
         color: MAP_PALETTES.night.crosswalkHex,
         transparent: true,
         opacity: 0.84,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
       })
     );
     const crosswalkMesh = new THREE.InstancedMesh(cwGeo, crosswalkMat, CROSSWALK_STRIPE_COUNT);
     crosswalkMesh.frustumCulled = false;
+    crosswalkMesh.renderOrder = 3;
     cityGroup.add(crosswalkMesh);
+
+    const cityWindowTex = createCityWindowGridTexture();
+    if (cityWindowTex) trackDisp(cityWindowTex);
 
     const blockGeo = trackDisp(new THREE.BoxGeometry(1, 1, 1));
     const cityBlocksMat = trackDisp(
-      new THREE.MeshLambertMaterial({ color: MAP_PALETTES.night.buildingHex })
+      new THREE.MeshLambertMaterial({
+        color: MAP_PALETTES.night.buildingHex,
+        emissive: new THREE.Color(MAP_PALETTES.night.windowColorHex),
+        emissiveMap: cityWindowTex ?? undefined,
+        emissiveIntensity: 0.72,
+      })
     );
     const cityBlocksMesh = new THREE.InstancedMesh(blockGeo, cityBlocksMat, CITY_BLOCK_COUNT);
     cityBlocksMesh.frustumCulled = false;
-    cityGroup.add(cityBlocksMesh);
+
+    const citySetbacksMat = trackDisp(
+      new THREE.MeshLambertMaterial({
+        color: MAP_PALETTES.night.buildingAltHex,
+        emissive: new THREE.Color(MAP_PALETTES.night.windowColorHex),
+        emissiveMap: cityWindowTex ?? undefined,
+        emissiveIntensity: 0.65,
+      })
+    );
+    const citySetbacksMesh = new THREE.InstancedMesh(blockGeo, citySetbacksMat, CITY_BLOCK_COUNT);
+    citySetbacksMesh.frustumCulled = false;
 
     const roofBevelGeo = trackDisp(new THREE.BoxGeometry(0.9, 0.26, 0.9));
     const cityRoofsMat = trackDisp(
@@ -1651,6 +2179,20 @@ export class Maps3DScene {
     );
     const cityRoofsMesh = new THREE.InstancedMesh(roofBevelGeo, cityRoofsMat, CITY_BLOCK_COUNT);
     cityRoofsMesh.frustumCulled = false;
+
+    for (let i = 0; i < CITY_BLOCK_COUNT; i++) {
+      const shade = 0.84 + ((hashUint(i * 73 + 17) & 31) / 31) * 0.24;
+      this.tmpColor.setRGB(shade, shade * 1.01, shade * 1.04);
+      cityBlocksMesh.setColorAt(i, this.tmpColor);
+      citySetbacksMesh.setColorAt(i, this.tmpColor);
+      cityRoofsMesh.setColorAt(i, this.tmpColor);
+    }
+    if (cityBlocksMesh.instanceColor) cityBlocksMesh.instanceColor.needsUpdate = true;
+    if (citySetbacksMesh.instanceColor) citySetbacksMesh.instanceColor.needsUpdate = true;
+    if (cityRoofsMesh.instanceColor) cityRoofsMesh.instanceColor.needsUpdate = true;
+
+    cityGroup.add(cityBlocksMesh);
+    cityGroup.add(citySetbacksMesh);
     cityGroup.add(cityRoofsMesh);
 
     const winGeo = trackDisp(new THREE.BoxGeometry(1.02, 0.14, 0.76));
@@ -1697,7 +2239,7 @@ export class Maps3DScene {
     scene.add(cityGroup);
 
     // -----------------------------------------------------------------------
-    // BIOME 2: HIGHWAY (Sweeping Expressway, White-Railed Overpasses, Gantries, Exit Ramps, Wooded Shoulders)
+    // BIOME 2: HIGHWAY (Sweeping Expressway, White-Railed Overpasses, Dynamic Gantries, Exit Ramps)
     // -----------------------------------------------------------------------
     const highwayGroup = new THREE.Group();
 
@@ -1730,7 +2272,7 @@ export class Maps3DScene {
     overpassPillarMesh.frustumCulled = false;
     highwayGroup.add(overpassPillarMesh);
 
-    const gantryBeamGeo = trackDisp(new THREE.BoxGeometry(14.0, 0.28, 0.28));
+    const gantryBeamGeo = trackDisp(new THREE.BoxGeometry(14.2, 0.30, 0.28));
     const highwayGantryBeamMesh = new THREE.InstancedMesh(
       gantryBeamGeo,
       poleMat,
@@ -1739,7 +2281,7 @@ export class Maps3DScene {
     highwayGantryBeamMesh.frustumCulled = false;
     highwayGroup.add(highwayGantryBeamMesh);
 
-    const gantryPoleGeo = trackDisp(new THREE.CylinderGeometry(0.15, 0.18, 5.8, 6));
+    const gantryPoleGeo = trackDisp(new THREE.CylinderGeometry(0.15, 0.18, 6.6, 6));
     const highwaySignPoles = new THREE.InstancedMesh(
       gantryPoleGeo,
       poleMat,
@@ -1748,22 +2290,47 @@ export class Maps3DScene {
     highwaySignPoles.frustumCulled = false;
     highwayGroup.add(highwaySignPoles);
 
-    const gantryTex = createHighwayGantryTexture();
-    if (gantryTex) trackDisp(gantryTex);
-    const signBoardGeo = trackDisp(new THREE.BoxGeometry(6.8, 2.25, 0.22));
-    const signBoardMat = trackDisp(
-      new THREE.MeshBasicMaterial({
-        color: 0xffffff,
-        map: gantryTex ?? undefined,
-      })
-    );
-    const highwaySignBoards = new THREE.InstancedMesh(
-      signBoardGeo,
-      signBoardMat,
-      HIGHWAY_SIGN_COUNT
-    );
-    highwaySignBoards.frustumCulled = false;
-    highwayGroup.add(highwaySignBoards);
+    const signBoardGeo = trackDisp(new THREE.BoxGeometry(5.0, 1.52, 0.18));
+    const highwaySignBoardMeshes: THREE.Mesh[] = [];
+    const highwaySignBoardMats: THREE.MeshBasicMaterial[] = [];
+    const highwaySignCanvases: Array<HTMLCanvasElement | null> = [];
+    const highwaySignCtxs: Array<CanvasRenderingContext2D | null> = [];
+    const highwaySignTextures: Array<THREE.CanvasTexture | null> = [];
+    const highwaySignKeys: string[] = [];
+
+    for (let i = 0; i < HIGHWAY_SIGN_COUNT; i++) {
+      const sc = document.createElement('canvas');
+      sc.width = 512;
+      sc.height = 160;
+      const sctx = sc.getContext('2d');
+      let stex: THREE.CanvasTexture | null = null;
+      if (sctx) {
+        const initDesc = buildHighwayGantryDescriptor(i, 40, null, null, 120, 'straight');
+        paintHighwayGantryCanvas(sctx, initDesc);
+        stex = new THREE.CanvasTexture(sc);
+        stex.colorSpace = THREE.SRGBColorSpace;
+        stex.needsUpdate = true;
+        trackDisp(stex);
+      }
+      const smat = trackDisp(
+        new THREE.MeshBasicMaterial({
+          color: 0xffffff,
+          map: stex ?? undefined,
+          transparent: true,
+        })
+      );
+      const smesh = new THREE.Mesh(signBoardGeo, smat);
+      smesh.renderOrder = 8;
+      smesh.frustumCulled = false;
+      highwayGroup.add(smesh);
+
+      highwaySignBoardMeshes.push(smesh);
+      highwaySignBoardMats.push(smat);
+      highwaySignCanvases.push(sc);
+      highwaySignCtxs.push(sctx);
+      highwaySignTextures.push(stex);
+      highwaySignKeys.push('');
+    }
 
     // Sweeping right-hand exit ramp decks & white outer rails
     const exitRampGeo = trackDisp(new THREE.BoxGeometry(4.4, 0.12, 22.0));
@@ -1813,14 +2380,38 @@ export class Maps3DScene {
     scene.add(highwayGroup);
 
     // -----------------------------------------------------------------------
-    // BIOME 3: COUNTRYSIDE (Winding 2-Lane Road, Terraced Hills, Rounded Trees, Fences, Cottages/Barns, River Bend)
+    // BIOME 3: COUNTRYSIDE (Winding 2-Lane Road, Layered Sage Meadows, Smooth Hills, Paddocks)
     // -----------------------------------------------------------------------
     const countryGroup = new THREE.Group();
+
+    const meadowGeo = trackDisp(new THREE.CircleGeometry(1, 7));
+    meadowGeo.rotateX(-Math.PI * 0.5);
+    const countryMeadowsMat = trackDisp(
+      new THREE.MeshLambertMaterial({ color: MAP_PALETTES.night.meadowAltHex })
+    );
+    const countryMeadowsMesh = new THREE.InstancedMesh(
+      meadowGeo,
+      countryMeadowsMat,
+      COUNTRY_MEADOW_COUNT
+    );
+    countryMeadowsMesh.frustumCulled = false;
+    for (let i = 0; i < COUNTRY_MEADOW_COUNT; i++) {
+      const mShade = 0.85 + ((hashUint(i * 59 + 11) & 31) / 31) * 0.30;
+      this.tmpColor.setRGB(mShade * 0.96, mShade * 1.03, mShade * 0.94);
+      countryMeadowsMesh.setColorAt(i, this.tmpColor);
+    }
+    if (countryMeadowsMesh.instanceColor) countryMeadowsMesh.instanceColor.needsUpdate = true;
+    countryGroup.add(countryMeadowsMesh);
 
     const riverBank = createRibbonGeometry(ROAD_SEGMENTS);
     trackDisp(riverBank.geo);
     const riverBankMat = trackDisp(
-      new THREE.MeshLambertMaterial({ color: MAP_PALETTES.night.riverBankHex })
+      new THREE.MeshLambertMaterial({
+        color: MAP_PALETTES.night.riverBankHex,
+        polygonOffset: true,
+        polygonOffsetFactor: 1,
+        polygonOffsetUnits: 1,
+      })
     );
     const riverBankMesh = new THREE.Mesh(riverBank.geo, riverBankMat);
     countryGroup.add(riverBankMesh);
@@ -1832,12 +2423,16 @@ export class Maps3DScene {
         color: MAP_PALETTES.night.waterHex,
         transparent: true,
         opacity: 0.94,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
       })
     );
     const riverMesh = new THREE.Mesh(river.geo, riverMat);
     countryGroup.add(riverMesh);
 
-    const hillGeo = trackDisp(new THREE.CylinderGeometry(4.6, 8.2, 2.5, 8));
+    const hillGeo = trackDisp(new THREE.SphereGeometry(1, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.52));
     const countryHillsMat = trackDisp(
       new THREE.MeshLambertMaterial({ color: MAP_PALETTES.night.hillHex })
     );
@@ -1845,12 +2440,11 @@ export class Maps3DScene {
     countryHillsMesh.frustumCulled = false;
     countryGroup.add(countryHillsMesh);
 
-    const hillCapGeo = trackDisp(new THREE.CylinderGeometry(2.6, 4.8, 1.35, 8));
     const countryHillCapsMat = trackDisp(
       new THREE.MeshLambertMaterial({ color: MAP_PALETTES.night.hillTopHex })
     );
     const countryHillCapsMesh = new THREE.InstancedMesh(
-      hillCapGeo,
+      hillGeo,
       countryHillCapsMat,
       COUNTRY_HILL_COUNT
     );
@@ -1872,7 +2466,7 @@ export class Maps3DScene {
     countryTreesCrown.frustumCulled = false;
     countryGroup.add(countryTreesCrown);
 
-    const fenceGeo = trackDisp(new THREE.BoxGeometry(0.14, 0.68, 2.8));
+    const fenceGeo = trackDisp(new THREE.BoxGeometry(0.14, 0.58, 2.7));
     const countryFenceMat = trackDisp(
       new THREE.MeshLambertMaterial({ color: MAP_PALETTES.night.fenceHex })
     );
@@ -1929,6 +2523,11 @@ export class Maps3DScene {
       fog,
       camera,
       skyTextures,
+      dynamicSkyCanvas,
+      dynamicSkyCtx,
+      dynamicSkyTexture,
+      nightStarsPoints,
+      nightStarsMat,
       sunLight,
       hemiLight,
       groundMesh,
@@ -1965,6 +2564,8 @@ export class Maps3DScene {
       crosswalkMat,
       cityBlocksMesh,
       cityBlocksMat,
+      citySetbacksMesh,
+      citySetbacksMat,
       cityRoofsMesh,
       cityRoofsMat,
       cityWindowsMesh,
@@ -1985,7 +2586,12 @@ export class Maps3DScene {
       overpassPillarMesh,
       highwayGantryBeamMesh,
       highwaySignPoles,
-      highwaySignBoards,
+      highwaySignBoardMeshes,
+      highwaySignBoardMats,
+      highwaySignCanvases,
+      highwaySignCtxs,
+      highwaySignTextures,
+      highwaySignKeys,
       highwayExitRampMesh,
       highwayExitRailMesh,
       highwayGuardMesh,
@@ -1993,6 +2599,8 @@ export class Maps3DScene {
       highwayTreesCrown,
       highwayTreesCrownMat,
       countryGroup,
+      countryMeadowsMesh,
+      countryMeadowsMat,
       riverGeo: river.geo,
       riverPosArr: river.pos,
       riverMat,
@@ -2027,6 +2635,9 @@ export class Maps3DScene {
     scenePref: MapScenePreference,
     timePref: MapTimePreference
   ): void {
+    this.currentTrackRef = track;
+    this.currentBpmVal = bpm;
+
     const trackKey = track ? `${track.id}:${track.title}:${track.artist}` : '';
     const palL = Math.round((palette.oklchL ?? 0.45) * 20);
     const palH = Math.round((palette.oklchH ?? 220) / 15);
@@ -2044,6 +2655,7 @@ export class Maps3DScene {
 
     const prevLyrics = this.cachedLyricsRef;
     const prevBiome = this.env.biome;
+    const prevTime = this.env.timeOfDay;
     this.cachedTrackKey = trackKey;
     this.cachedLyricsRef = lyrics;
     this.cachedScenePref = scenePref;
@@ -2052,10 +2664,70 @@ export class Maps3DScene {
     this.cachedPaletteH = palH;
     this.cachedBpmBucket = bpmBucket;
 
-    this.env = resolveMapEnvironment(track, lyrics, bpm, palette, scenePref, timePref);
+    const nextEnv = resolveMapEnvironment(track, lyrics, bpm, palette, scenePref, timePref);
+    const targetSpec = BIOME_CAMERA_SPECS[nextEnv.biome];
 
-    if (prevLyrics !== lyrics || prevBiome !== this.env.biome || this.milestones.length === 0) {
-      this.buildMilestones(lyrics, this.env.biome);
+    if (!this.hasInitializedEnv) {
+      this.hasInitializedEnv = true;
+      this.fromBiome = nextEnv.biome;
+      this.fromTimeOfDay = nextEnv.timeOfDay;
+      this.displayBiome = nextEnv.biome;
+      this.fromCamDist = targetSpec.distance;
+      this.fromCamHeight = targetSpec.height;
+      this.fromCamFov = targetSpec.fov;
+      this.fromLookAhead = targetSpec.lookAhead;
+      this.fromLookY = targetSpec.lookY;
+      this.fromRoadHalfW = targetSpec.roadHalfW;
+      this.fromShoulderExtraW = targetSpec.shoulderExtraW;
+      this.fromRouteHalfW = targetSpec.routeHalfW;
+      this.curCamDist = targetSpec.distance;
+      this.curCamHeight = targetSpec.height;
+      this.curCamFov = targetSpec.fov;
+      this.curLookAhead = targetSpec.lookAhead;
+      this.curLookY = targetSpec.lookY;
+      this.curRoadHalfW = targetSpec.roadHalfW;
+      this.curShoulderExtraW = targetSpec.shoulderExtraW;
+      this.curRouteHalfW = targetSpec.routeHalfW;
+      this.transitionActive = false;
+      this.transitionElapsed = this.transitionDuration;
+    } else if (prevBiome !== nextEnv.biome || prevTime !== nextEnv.timeOfDay) {
+      this.fromBiome = this.displayBiome;
+      this.fromTimeOfDay = prevTime;
+      this.fromCamDist = this.curCamDist;
+      this.fromCamHeight = this.curCamHeight;
+      this.fromCamFov = this.curCamFov;
+      this.fromLookAhead = this.curLookAhead;
+      this.fromLookY = this.curLookY;
+      this.fromRoadHalfW = this.curRoadHalfW;
+      this.fromShoulderExtraW = this.curShoulderExtraW;
+      this.fromRouteHalfW = this.curRouteHalfW;
+      this.transitionActive = true;
+      this.transitionElapsed = 0;
+      this.appliedTransitionT = -1;
+    }
+
+    const rawT = this.transitionActive
+      ? clamp01(this.transitionElapsed / Math.max(0.01, this.transitionDuration))
+      : 1;
+    const smoothT = rawT * rawT * (3 - 2 * rawT);
+
+    this.env = {
+      biome: nextEnv.biome,
+      timeOfDay: nextEnv.timeOfDay,
+      cameraDistance: this.curCamDist,
+      cameraHeight: this.curCamHeight,
+      cameraFov: this.curCamFov,
+      upcomingTurn: this.env.upcomingTurn ?? nextEnv.upcomingTurn,
+      distanceToTurnMeters: this.env.distanceToTurnMeters ?? nextEnv.distanceToTurnMeters,
+      upcomingStreetName: this.env.upcomingStreetName ?? nextEnv.upcomingStreetName,
+      routeShieldLabel: targetSpec.shieldLabel,
+      transitionProgress: smoothT,
+      previousBiome: this.fromBiome,
+      previousTimeOfDay: this.fromTimeOfDay,
+    };
+
+    if (prevLyrics !== lyrics || prevBiome !== nextEnv.biome || this.milestones.length === 0) {
+      this.buildMilestones(lyrics, nextEnv.biome);
     }
   }
 
@@ -2151,14 +2823,23 @@ export class Maps3DScene {
   private applyBiomeAndPaletteToThree(
     st: ThreeMapsState,
     biome: MapBiomeKind,
-    timeOfDay: MapTimeOfDay
+    timeOfDay: MapTimeOfDay,
+    fromTimeOfDay: MapTimeOfDay,
+    blendT: number,
+    biomeTransitionPulse: number
   ): void {
     const biomeChanged = this.appliedBiome !== biome;
-    const timeChanged = this.appliedTimeOfDay !== timeOfDay;
-    if (!biomeChanged && !timeChanged) return;
+    const timeChanged =
+      this.appliedTimeOfDay !== timeOfDay || this.appliedFromTimeOfDay !== fromTimeOfDay;
+    const blendChanged = Math.abs(this.appliedTransitionT - blendT) > 0.008;
+    if (!biomeChanged && !timeChanged && !blendChanged && biomeTransitionPulse <= 0.005) {
+      return;
+    }
 
     this.appliedBiome = biome;
     this.appliedTimeOfDay = timeOfDay;
+    this.appliedFromTimeOfDay = fromTimeOfDay;
+    this.appliedTransitionT = blendT;
 
     st.cityGroup.visible = biome === 'cityscape';
     st.highwayGroup.visible = biome === 'highway';
@@ -2172,76 +2853,122 @@ export class Maps3DScene {
       }
     }
 
-    const p = MAP_PALETTES[timeOfDay];
-    st.fog.color.setHex(p.fogHex);
-    st.fog.density = biome === 'highway' ? p.fogDensity * 0.88 : p.fogDensity;
+    const palA = MAP_PALETTES[fromTimeOfDay];
+    const palB = MAP_PALETTES[timeOfDay];
 
-    const skyTex = st.skyTextures[timeOfDay];
-    if (skyTex) {
-      st.scene.background = skyTex;
-    } else if (st.scene.background instanceof THREE.Color) {
-      st.scene.background.setHex(p.fogHex);
-    } else {
-      st.scene.background = new THREE.Color(p.fogHex);
+    lerpHexIntoColor(palA.fogHex, palB.fogHex, blendT, st.fog.color);
+    const baseDensity = lerpNum(palA.fogDensity, palB.fogDensity, blendT);
+    const biomeDensity = biome === 'highway' ? baseDensity * 0.88 : baseDensity;
+    st.fog.density = biomeDensity + biomeTransitionPulse * (biome === 'highway' ? 0.008 : 0.011);
+
+    if (blendT >= 0.995 || fromTimeOfDay === timeOfDay) {
+      const staticSky = st.skyTextures[timeOfDay];
+      if (staticSky) {
+        st.scene.background = staticSky;
+      } else {
+        if (!(st.scene.background instanceof THREE.Color)) {
+          st.scene.background = new THREE.Color(palB.fogHex);
+        } else {
+          st.scene.background.setHex(palB.fogHex);
+        }
+      }
+    } else if (st.dynamicSkyCtx && st.dynamicSkyTexture) {
+      paintSkyGradientToCanvas(
+        st.dynamicSkyCtx,
+        64,
+        128,
+        palA,
+        palB,
+        blendT,
+        fromTimeOfDay,
+        timeOfDay
+      );
+      st.dynamicSkyTexture.needsUpdate = true;
+      st.scene.background = st.dynamicSkyTexture;
     }
 
-    st.sunLight.color.setHex(p.sunLightHex);
-    st.sunLight.intensity = p.sunIntensity;
-    if (timeOfDay === 'sunset') {
-      st.sunLight.position.set(-22, 16, -34);
-    } else if (timeOfDay === 'day') {
-      st.sunLight.position.set(18, 36, 16);
-    } else {
-      st.sunLight.position.set(20, 34, 16);
-    }
+    const nightFactor =
+      (fromTimeOfDay === 'night' ? 1 - blendT : 0) + (timeOfDay === 'night' ? blendT : 0);
+    st.nightStarsPoints.visible = nightFactor > 0.03;
+    st.nightStarsMat.opacity = 0.72 * nightFactor;
 
-    st.hemiLight.color.setHex(p.hemiSkyHex);
-    st.hemiLight.groundColor.setHex(p.hemiGroundHex);
-    st.hemiLight.intensity = p.hemiIntensity;
+    lerpHexIntoColor(palA.sunLightHex, palB.sunLightHex, blendT, st.sunLight.color);
+    st.sunLight.intensity = lerpNum(palA.sunIntensity, palB.sunIntensity, blendT);
 
-    const groundHex =
+    const sunAx = fromTimeOfDay === 'sunset' ? -22 : fromTimeOfDay === 'day' ? 18 : 20;
+    const sunAy = fromTimeOfDay === 'sunset' ? 16 : fromTimeOfDay === 'day' ? 36 : 34;
+    const sunAz = fromTimeOfDay === 'sunset' ? -34 : 16;
+    const sunBx = timeOfDay === 'sunset' ? -22 : timeOfDay === 'day' ? 18 : 20;
+    const sunBy = timeOfDay === 'sunset' ? 16 : timeOfDay === 'day' ? 36 : 34;
+    const sunBz = timeOfDay === 'sunset' ? -34 : 16;
+    st.sunLight.position.set(
+      lerpNum(sunAx, sunBx, blendT),
+      lerpNum(sunAy, sunBy, blendT),
+      lerpNum(sunAz, sunBz, blendT)
+    );
+
+    lerpHexIntoColor(palA.hemiSkyHex, palB.hemiSkyHex, blendT, st.hemiLight.color);
+    lerpHexIntoColor(palA.hemiGroundHex, palB.hemiGroundHex, blendT, st.hemiLight.groundColor);
+    st.hemiLight.intensity = lerpNum(palA.hemiIntensity, palB.hemiIntensity, blendT);
+
+    const groundAHex =
       biome === 'countryside'
-        ? p.countryGroundHex
+        ? palA.countryGroundHex
         : biome === 'highway'
-        ? p.highwayGroundHex
-        : p.groundHex;
-    st.groundMat.color.setHex(groundHex);
-    st.roadMat.color.setHex(p.roadHex);
-    st.shoulderMat.color.setHex(p.shoulderHex);
-    st.laneDashMat.color.setHex(p.laneDashHex);
-    st.crosswalkMat.color.setHex(p.crosswalkHex);
-    st.routeMat.color.setHex(p.routePrimaryHex);
-    st.routeCoreMat.color.setHex(p.routeGlowHex);
+        ? palA.highwayGroundHex
+        : palA.groundHex;
+    const groundBHex =
+      biome === 'countryside'
+        ? palB.countryGroundHex
+        : biome === 'highway'
+        ? palB.highwayGroundHex
+        : palB.groundHex;
+    lerpHexIntoColor(groundAHex, groundBHex, blendT, st.groundMat.color);
+    lerpHexIntoColor(palA.roadHex, palB.roadHex, blendT, st.roadMat.color);
+    lerpHexIntoColor(palA.shoulderHex, palB.shoulderHex, blendT, st.shoulderMat.color);
+    lerpHexIntoColor(palA.laneDashHex, palB.laneDashHex, blendT, st.laneDashMat.color);
+    lerpHexIntoColor(palA.crosswalkHex, palB.crosswalkHex, blendT, st.crosswalkMat.color);
+    lerpHexIntoColor(palA.routePrimaryHex, palB.routePrimaryHex, blendT, st.routeMat.color);
+    lerpHexIntoColor(palA.routeGlowHex, palB.routeGlowHex, blendT, st.routeCoreMat.color);
 
     // Cityscape materials
-    st.cityBlocksMat.color.setHex(p.buildingHex);
-    st.cityRoofsMat.color.setHex(p.buildingAltHex);
-    st.cityWindowsMat.color.setHex(p.windowColorHex);
-    st.cityWindowsMat.opacity = p.windowGlow * 0.65;
-    st.cityWindowsMesh.visible = p.windowGlow > 0.05;
-    st.cityParksMat.color.setHex(p.parkHex);
-    st.cityTreesMat.color.setHex(p.treeFoliageHex);
+    const winGlow = lerpNum(palA.windowGlow, palB.windowGlow, blendT);
+    lerpHexIntoColor(palA.buildingHex, palB.buildingHex, blendT, st.cityBlocksMat.color);
+    lerpHexIntoColor(palA.buildingAltHex, palB.buildingAltHex, blendT, st.citySetbacksMat.color);
+    lerpHexIntoColor(palA.buildingAltHex, palB.buildingAltHex, blendT, st.cityRoofsMat.color);
+    lerpHexIntoColor(palA.windowColorHex, palB.windowColorHex, blendT, this.tmpColorA);
+    st.cityBlocksMat.emissive.copy(this.tmpColorA);
+    st.cityBlocksMat.emissiveIntensity = winGlow * 0.85;
+    st.citySetbacksMat.emissive.copy(this.tmpColorA);
+    st.citySetbacksMat.emissiveIntensity = winGlow * 0.78;
+    st.cityWindowsMat.color.copy(this.tmpColorA);
+    st.cityWindowsMat.opacity = winGlow * 0.42;
+    st.cityWindowsMesh.visible = winGlow > 0.05;
+    lerpHexIntoColor(palA.parkHex, palB.parkHex, blendT, st.cityParksMat.color);
+    lerpHexIntoColor(palA.treeFoliageHex, palB.treeFoliageHex, blendT, st.cityTreesMat.color);
 
     // Highway materials
-    st.overpassDeckMat.color.setHex(p.overpassHex);
-    st.overpassRailMat.color.setHex(p.overpassRailHex);
-    st.highwayTreesCrownMat.color.setHex(p.treeFoliageHex);
+    lerpHexIntoColor(palA.overpassHex, palB.overpassHex, blendT, st.overpassDeckMat.color);
+    lerpHexIntoColor(palA.overpassRailHex, palB.overpassRailHex, blendT, st.overpassRailMat.color);
+    lerpHexIntoColor(palA.treeFoliageHex, palB.treeFoliageHex, blendT, st.highwayTreesCrownMat.color);
 
     // Countryside materials
-    st.riverMat.color.setHex(p.waterHex);
-    st.riverBankMat.color.setHex(p.riverBankHex);
-    st.countryHillsMat.color.setHex(p.hillHex);
-    st.countryHillCapsMat.color.setHex(p.hillTopHex);
-    st.countryTreesCrownMat.color.setHex(p.treeFoliageHex);
-    st.countryFenceMat.color.setHex(p.fenceHex);
-    st.countryBarnBodyMat.color.setHex(p.barnHex);
-    st.countryBarnRoofMat.color.setHex(p.barnRoofHex);
-    st.countryBarnWindowMesh.visible = p.windowGlow > 0.05;
-    st.countryBarnWindowMat.opacity = Math.min(0.92, p.windowGlow * 1.15);
+    lerpHexIntoColor(palA.meadowAltHex, palB.meadowAltHex, blendT, st.countryMeadowsMat.color);
+    lerpHexIntoColor(palA.waterHex, palB.waterHex, blendT, st.riverMat.color);
+    lerpHexIntoColor(palA.riverBankHex, palB.riverBankHex, blendT, st.riverBankMat.color);
+    lerpHexIntoColor(palA.hillHex, palB.hillHex, blendT, st.countryHillsMat.color);
+    lerpHexIntoColor(palA.hillTopHex, palB.hillTopHex, blendT, st.countryHillCapsMat.color);
+    lerpHexIntoColor(palA.treeFoliageHex, palB.treeFoliageHex, blendT, st.countryTreesCrownMat.color);
+    lerpHexIntoColor(palA.fenceHex, palB.fenceHex, blendT, st.countryFenceMat.color);
+    lerpHexIntoColor(palA.barnHex, palB.barnHex, blendT, st.countryBarnBodyMat.color);
+    lerpHexIntoColor(palA.barnRoofHex, palB.barnRoofHex, blendT, st.countryBarnRoofMat.color);
+    st.countryBarnWindowMesh.visible = winGlow > 0.05;
+    st.countryBarnWindowMat.opacity = Math.min(0.92, winGlow * 1.15);
 
-    st.carHeadlightBeamMat.opacity = p.headlightIntensity * 0.24;
-    st.carHeadlightLeft.visible = p.headlightIntensity > 0.05;
-    st.carHeadlightRight.visible = p.headlightIntensity > 0.05;
+    const headIntensity = lerpNum(palA.headlightIntensity, palB.headlightIntensity, blendT);
+    st.carHeadlightBeamMat.opacity = headIntensity * 0.24;
+    st.carHeadlightLeft.visible = headIntensity > 0.05;
+    st.carHeadlightRight.visible = headIntensity > 0.05;
   }
 
   private updateRibbons2DXZ(
@@ -2250,7 +2977,10 @@ export class Maps3DScene {
     biome: MapBiomeKind,
     travel: number
   ): void {
-    const spec = BIOME_CAMERA_SPECS[biome];
+    const roadHalfW = this.curRoadHalfW;
+    const shoulderExtraW = this.curShoulderExtraW;
+    const routeHalfW = this.curRouteHalfW;
+
     const fill = (
       pos: Float32Array,
       halfW: number,
@@ -2278,24 +3008,24 @@ export class Maps3DScene {
       }
     };
 
-    fill(st.shoulderPosArr, spec.roadHalfW + spec.shoulderExtraW, 0.01);
+    fill(st.shoulderPosArr, roadHalfW + shoulderExtraW, 0.01);
     (st.shoulderGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
 
-    fill(st.roadPosArr, spec.roadHalfW, 0.028);
+    fill(st.roadPosArr, roadHalfW, 0.032);
     (st.roadGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
 
-    fill(st.routePosArr, spec.routeHalfW, 0.052);
+    fill(st.routePosArr, routeHalfW, 0.068);
     (st.routeGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
 
-    fill(st.routeCorePosArr, spec.routeHalfW * 0.44, 0.062);
+    fill(st.routeCorePosArr, routeHalfW * 0.44, 0.084);
     (st.routeCoreGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
 
     if (biome === 'countryside') {
-      const riverLat = spec.roadHalfW + 8.6;
+      const riverLat = roadHalfW + 8.6;
       fill(st.riverBankPosArr, 4.9, 0.008, riverLat, 2.8);
       (st.riverBankGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
 
-      fill(st.riverPosArr, 3.6, 0.018, riverLat, 2.8);
+      fill(st.riverPosArr, 3.6, 0.022, riverLat, 2.8);
       (st.riverGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
     }
   }
@@ -2374,7 +3104,7 @@ export class Maps3DScene {
         const off = stp * 1.1;
         this.dummy.position.set(
           this.tmpRouteSample.x + rx * off,
-          0.04,
+          0.044,
           this.tmpRouteSample.z + rz * off
         );
         this.dummy.rotation.set(0, yaw, 0);
@@ -2404,6 +3134,7 @@ export class Maps3DScene {
     const baseGz = Math.round(this.smoothedCarZ / CELL_STEP);
 
     let blockIdx = 0;
+    let setbackIdx = 0;
     let winIdx = 0;
     let parkIdx = 0;
     let treeIdx = 0;
@@ -2454,8 +3185,8 @@ export class Maps3DScene {
         } else if (blockIdx < CITY_BLOCK_COUNT) {
           const bw = 6.2 + ((h & 15) / 15) * 3.4;
           const bd = 6.2 + (((h >> 4) & 15) / 15) * 3.4;
-          const distFactor = Math.min(1.5, Math.sqrt(minRouteDistSq) / 28);
-          const bh = 4.6 + (((h >> 8) & 31) / 31) * (10.5 + distFactor * 6.5);
+          const distFactor = Math.min(1.6, Math.sqrt(minRouteDistSq) / 26);
+          const bh = 4.6 + (((h >> 8) & 31) / 31) * (11.2 + distFactor * 6.8);
 
           this.dummy.position.set(wx, bh * 0.5, wz);
           this.dummy.rotation.set(0, 0, 0);
@@ -2463,22 +3194,33 @@ export class Maps3DScene {
           this.dummy.updateMatrix();
           st.cityBlocksMesh.setMatrixAt(blockIdx, this.dummy.matrix);
 
-          this.dummy.position.set(wx, bh + 0.13, wz);
-          this.dummy.scale.set(bw, 1.0, bd);
+          let roofW = bw;
+          let roofD = bd;
+          let topH = bh;
+          if (bh > 7.4 && setbackIdx < CITY_BLOCK_COUNT) {
+            const setbackH = bh * (0.28 + (((h >> 12) & 7) / 7) * 0.16);
+            roofW = bw * 0.66;
+            roofD = bd * 0.66;
+            this.dummy.position.set(wx, bh + setbackH * 0.5, wz);
+            this.dummy.scale.set(roofW, setbackH, roofD);
+            this.dummy.updateMatrix();
+            st.citySetbacksMesh.setMatrixAt(setbackIdx++, this.dummy.matrix);
+            topH = bh + setbackH;
+          }
+
+          this.dummy.position.set(wx, topH + 0.13, wz);
+          this.dummy.scale.set(roofW, 1.0, roofD);
           this.dummy.updateMatrix();
           st.cityRoofsMesh.setMatrixAt(blockIdx, this.dummy.matrix);
           blockIdx++;
 
           if (winIdx < CITY_WINDOW_COUNT && (h & 3) !== 0) {
-            const floors = bh > 10 ? 2 : 1;
-            for (let f = 0; f < floors && winIdx < CITY_WINDOW_COUNT; f++) {
-              const wy = 2.2 + f * 3.2 + ((h >> 14) & 3) * 0.5;
-              if (wy < bh - 1.0) {
-                this.dummy.position.set(wx, wy, wz);
-                this.dummy.scale.set(bw, 1.0, bd);
-                this.dummy.updateMatrix();
-                st.cityWindowsMesh.setMatrixAt(winIdx++, this.dummy.matrix);
-              }
+            const wy = 2.6 + ((h >> 14) & 3) * 0.8;
+            if (wy < bh - 1.2) {
+              this.dummy.position.set(wx, wy, wz);
+              this.dummy.scale.set(bw, 1.0, bd);
+              this.dummy.updateMatrix();
+              st.cityWindowsMesh.setMatrixAt(winIdx++, this.dummy.matrix);
             }
           }
         }
@@ -2492,6 +3234,9 @@ export class Maps3DScene {
     for (let i = blockIdx; i < CITY_BLOCK_COUNT; i++) {
       st.cityBlocksMesh.setMatrixAt(i, this.dummy.matrix);
       st.cityRoofsMesh.setMatrixAt(i, this.dummy.matrix);
+    }
+    for (let i = setbackIdx; i < CITY_BLOCK_COUNT; i++) {
+      st.citySetbacksMesh.setMatrixAt(i, this.dummy.matrix);
     }
     for (let i = winIdx; i < CITY_WINDOW_COUNT; i++) {
       st.cityWindowsMesh.setMatrixAt(i, this.dummy.matrix);
@@ -2512,6 +3257,7 @@ export class Maps3DScene {
     }
 
     st.cityBlocksMesh.instanceMatrix.needsUpdate = true;
+    st.citySetbacksMesh.instanceMatrix.needsUpdate = true;
     st.cityRoofsMesh.instanceMatrix.needsUpdate = true;
     st.cityWindowsMesh.instanceMatrix.needsUpdate = true;
     st.cityParksMesh.instanceMatrix.needsUpdate = true;
@@ -2527,12 +3273,14 @@ export class Maps3DScene {
     route: BiomeRouteGraph,
     travel: number,
     camX: number,
-    camZ: number
+    camZ: number,
+    camFov: number,
+    turnDirection: UpcomingTurnDirection
   ): void {
     const roadHalfW = BIOME_CAMERA_SPECS.highway.roadHalfW;
 
     // 1. Elevated white-railed overpasses spanning the curved expressway
-    const overpassStep = 46.0;
+    const overpassStep = 48.0;
     const baseOp = Math.floor(Math.max(0, travel - 18) / overpassStep);
     for (let i = 0; i < HIGHWAY_OVERPASS_COUNT; i++) {
       const s = (baseOp + i) * overpassStep + 14;
@@ -2580,11 +3328,15 @@ export class Maps3DScene {
       }
     }
 
-    // 2. Overhead highway gantry signs & right-hand exit ramp offshoots
-    const gantryStep = 38.0;
-    const baseG = Math.floor(Math.max(0, travel - 12) / gantryStep);
+    // 2. Dynamic song/lyric-driven overhead highway gantries & right-hand exit ramps
+    const gantryStep = 44.0;
+    const baseG = Math.floor(Math.max(0, travel - 8) / gantryStep);
+    const aspect = this.width / Math.max(1, this.height);
+    const tanHalf = Math.tan(THREE.MathUtils.degToRad(camFov * 0.5));
     for (let i = 0; i < HIGHWAY_SIGN_COUNT; i++) {
-      const s = (baseG + i) * gantryStep + 26;
+      const gIdx = baseG + i;
+      const s = gIdx * gantryStep + 28;
+      const distAhead = s - travel;
       route.sampleAt(s, this.tmpRouteSample);
       const rx = -this.tmpRouteSample.tz;
       const rz = this.tmpRouteSample.tx;
@@ -2592,35 +3344,63 @@ export class Maps3DScene {
       const tz = this.tmpRouteSample.tz;
       const yaw = -this.tmpRouteSample.heading;
 
-      // Overhead steel beam & green Apple Maps interstate sign
-      this.dummy.position.set(this.tmpRouteSample.x, 5.55, this.tmpRouteSample.z);
+      // Upper steel truss sits at y=6.08 well above sign board top (4.92 + 0.76 = 5.68)
+      this.dummy.position.set(this.tmpRouteSample.x, 6.08, this.tmpRouteSample.z);
       this.dummy.rotation.set(0, yaw, 0);
       this.dummy.scale.set(1, 1, 1);
       this.dummy.updateMatrix();
       st.highwayGantryBeamMesh.setMatrixAt(i, this.dummy.matrix);
-
-      this.dummy.position.set(
-        this.tmpRouteSample.x + rx * 1.4,
-        5.15,
-        this.tmpRouteSample.z + rz * 1.4
-      );
-      this.dummy.rotation.set(0, yaw, 0);
-      this.dummy.scale.set(1, 1, 1);
-      this.dummy.updateMatrix();
-      st.highwaySignBoards.setMatrixAt(i, this.dummy.matrix);
 
       const poleOut = roadHalfW + 1.65;
       for (let side = -1; side <= 1; side += 2) {
         const pIdx = i * 2 + (side < 0 ? 0 : 1);
         this.dummy.position.set(
           this.tmpRouteSample.x + rx * side * poleOut,
-          2.9,
+          3.2,
           this.tmpRouteSample.z + rz * side * poleOut
         );
         this.dummy.rotation.set(0, yaw, 0);
         this.dummy.scale.set(1, 1, 1);
         this.dummy.updateMatrix();
         st.highwaySignPoles.setMatrixAt(pIdx, this.dummy.matrix);
+      }
+
+      // Dynamic sign board repaint + frustum scale clamping (max ~52% viewport width, clean fade before camera)
+      const boardMesh = st.highwaySignBoardMeshes[i];
+      const boardMat = st.highwaySignBoardMats[i];
+      const boardCtx = st.highwaySignCtxs[i];
+      const boardTex = st.highwaySignTextures[i];
+      if (boardMesh && boardMat) {
+        const signX = this.tmpRouteSample.x + rx * 1.15;
+        const signZ = this.tmpRouteSample.z + rz * 1.15;
+        const dCam = Math.max(2.5, Math.hypot(signX - camX, signZ - camZ));
+        const projFrac = 5.0 / Math.max(0.5, 2 * dCam * tanHalf * Math.max(0.45, aspect));
+        const widthCap = projFrac > 0.52 ? 0.52 / projFrac : 1.0;
+        const approachCap = distAhead < 14 ? 0.62 + 0.38 * clamp01((distAhead - 2.2) / 11.8) : 1.0;
+        const finalScale = Math.max(0.35, Math.min(1.0, Math.min(widthCap, approachCap)));
+
+        boardMesh.visible = distAhead > 2.2;
+        boardMat.opacity = clamp01((distAhead - 2.2) / 7.5);
+        boardMesh.position.set(signX, 4.92, signZ);
+        boardMesh.rotation.set(0, yaw, 0);
+        boardMesh.scale.set(finalScale, finalScale, 1);
+
+        if (boardCtx && boardTex && distAhead > 2.2) {
+          const desc = buildHighwayGantryDescriptor(
+            gIdx,
+            distAhead,
+            this.currentTrackRef,
+            this.cachedLyricsRef,
+            this.currentBpmVal,
+            turnDirection
+          );
+          const key = `${gIdx}|${desc.header}|${desc.destination}|${desc.distanceLabel}|${desc.arrowGlyph}`;
+          if (st.highwaySignKeys[i] !== key) {
+            st.highwaySignKeys[i] = key;
+            paintHighwayGantryCanvas(boardCtx, desc);
+            boardTex.needsUpdate = true;
+          }
+        }
       }
 
       // Sweeping right-hand exit ramp branching off ahead of gantry
@@ -2734,7 +3514,6 @@ export class Maps3DScene {
     st.overpassPillarMesh.instanceMatrix.needsUpdate = true;
     st.highwayGantryBeamMesh.instanceMatrix.needsUpdate = true;
     st.highwaySignPoles.instanceMatrix.needsUpdate = true;
-    st.highwaySignBoards.instanceMatrix.needsUpdate = true;
     st.highwayExitRampMesh.instanceMatrix.needsUpdate = true;
     st.highwayExitRailMesh.instanceMatrix.needsUpdate = true;
     st.highwayGuardMesh.instanceMatrix.needsUpdate = true;
@@ -2751,43 +3530,40 @@ export class Maps3DScene {
   ): void {
     const roadHalfW = BIOME_CAMERA_SPECS.countryside.roadHalfW;
 
-    // 1. Roadside wooden fences tracing the winding 2D XZ road curve
-    const fenceStep = 3.6;
+    // 1. Scattered paddock fence clusters set back in meadows (replaces repetitive tunnel)
+    const fenceStep = 4.0;
     const baseFence = Math.floor(Math.max(0, travel - ROAD_LOOK_BACK) / fenceStep);
     let fenceIdx = 0;
-    for (let i = 0; i < COUNTRY_FENCE_COUNT / 2; i++) {
-      const s = (baseFence + i) * fenceStep;
+    for (let i = 0; i < COUNTRY_FENCE_COUNT && fenceIdx < COUNTRY_FENCE_COUNT; i++) {
+      const slotId = baseFence + i;
+      const clusterPhase = ((slotId % 9) + 9) % 9;
+      if (clusterPhase > 2) continue;
+
+      const s = slotId * fenceStep;
       route.sampleAt(s, this.tmpRouteSample);
       const rx = -this.tmpRouteSample.tz;
       const rz = this.tmpRouteSample.tx;
       const yaw = -this.tmpRouteSample.heading;
-      const fenceOff = roadHalfW + 1.38;
+      const fh = hashUint(Math.imul(Math.floor(slotId / 9), 2654435761));
+      const side = (fh & 1) === 0 ? -1 : 1;
+      const fenceOff = roadHalfW + 2.15 + (((fh >> 2) & 3) * 0.45);
 
-      // Left fence continuous along meadow edge
       this.dummy.position.set(
-        this.tmpRouteSample.x - rx * fenceOff,
-        0.34,
-        this.tmpRouteSample.z - rz * fenceOff
+        this.tmpRouteSample.x + rx * side * fenceOff,
+        0.29,
+        this.tmpRouteSample.z + rz * side * fenceOff
       );
       this.dummy.rotation.set(0, yaw, 0);
       this.dummy.scale.set(1, 1, 1);
       this.dummy.updateMatrix();
       st.countryFenceMesh.setMatrixAt(fenceIdx++, this.dummy.matrix);
-
-      // Right fence segments along scenic road border before riverbank
-      this.dummy.position.set(
-        this.tmpRouteSample.x + rx * fenceOff,
-        0.34,
-        this.tmpRouteSample.z + rz * fenceOff
-      );
-      this.dummy.updateMatrix();
-      st.countryFenceMesh.setMatrixAt(fenceIdx++, this.dummy.matrix);
     }
 
-    // 2. Rolling terraced low-poly hills, rounded Apple Maps tree clusters & distant cozy cottages/barns
+    // 2. Layered sage-green meadows, rolling smooth dome hills, tree clusters & cozy cottages
     const CELL_STEP = 16.5;
     const baseGx = Math.round(this.smoothedCarX / CELL_STEP);
     const baseGz = Math.round(this.smoothedCarZ / CELL_STEP);
+    let meadowIdx = 0;
     let hillIdx = 0;
     let treeIdx = 0;
     let barnIdx = 0;
@@ -2810,7 +3586,24 @@ export class Maps3DScene {
           this.smoothedCarX,
           this.smoothedCarZ
         );
-        // Keep road, river channel, and camera sightline clear
+
+        // Layered sage meadow patches outside the asphalt road & river ribbon
+        if (
+          meadowIdx < COUNTRY_MEADOW_COUNT &&
+          minRouteDistSq > 7.4 * 7.4 &&
+          minRiverDistSq > 5.4 * 5.4 &&
+          (h & 3) !== 0
+        ) {
+          const mw = 5.8 + (((h >> 6) & 7) / 7) * 5.8;
+          const md = 5.4 + (((h >> 9) & 7) / 7) * 5.6;
+          this.dummy.position.set(wx, 0.008, wz);
+          this.dummy.rotation.set(0, ((h >> 12) & 7) * 0.45, 0);
+          this.dummy.scale.set(mw, 1, md);
+          this.dummy.updateMatrix();
+          st.countryMeadowsMesh.setMatrixAt(meadowIdx++, this.dummy.matrix);
+        }
+
+        // Keep road, river channel, and camera sightline clear of tall obstacles
         if (
           minRouteDistSq < 10.6 * 10.6 ||
           minRiverDistSq < 6.4 * 6.4 ||
@@ -2821,7 +3614,6 @@ export class Maps3DScene {
 
         const kindMod = h % 10;
         if (kindMod === 0 && barnIdx < COUNTRY_COTTAGE_COUNT && minRouteDistSq > 14.5 * 14.5) {
-          // Cozy roadside cottage / barn with pitched roof & warm evening window
           const yaw = (((h >> 8) & 15) / 15) * Math.PI * 2;
           const bs = 0.92 + (((h >> 12) & 7) / 7) * 0.35;
           this.dummy.position.set(wx, 0.95 * bs, wz);
@@ -2841,58 +3633,63 @@ export class Maps3DScene {
           st.countryBarnWindowMesh.setMatrixAt(barnIdx, this.dummy.matrix);
           barnIdx++;
         } else if (kindMod <= 4 && hillIdx < COUNTRY_HILL_COUNT && minRouteDistSq > 16.5 * 16.5) {
-          // Rolling terraced 2-tier low-poly Apple Maps hill
-          const hs = 0.85 + (((h >> 8) & 15) / 15) * 0.85;
-          const hh = 0.75 + (((h >> 12) & 15) / 15) * 1.25;
-          this.dummy.position.set(wx, 1.1 * hh, wz);
-          this.dummy.rotation.set(0, (h & 7) * 0.4, 0);
-          this.dummy.scale.set(hs, hh, hs);
+          // Varied rolling dome hills with organic secondary shoulder ridge
+          const rad = 6.8 + (((h >> 8) & 15) / 15) * 6.2;
+          const hh = 2.1 + (((h >> 12) & 15) / 15) * 3.1;
+          const aspectX = 0.85 + (((h >> 4) & 7) / 7) * 0.45;
+          this.dummy.position.set(wx, -0.15, wz);
+          this.dummy.rotation.set(0, (h & 7) * 0.5, 0);
+          this.dummy.scale.set(rad * aspectX, hh, rad);
           this.dummy.updateMatrix();
           st.countryHillsMesh.setMatrixAt(hillIdx, this.dummy.matrix);
 
-          this.dummy.position.set(wx, 2.65 * hh, wz);
-          this.dummy.scale.set(hs * 0.96, hh * 0.95, hs * 0.96);
+          this.dummy.position.set(
+            wx + ((h & 1) === 0 ? 1 : -1) * rad * 0.34,
+            -0.18,
+            wz + (((h >> 2) & 1) === 0 ? 1 : -1) * rad * 0.28
+          );
+          this.dummy.scale.set(rad * 0.72, hh * 0.78, rad * 0.82);
           this.dummy.updateMatrix();
           st.countryHillCapsMesh.setMatrixAt(hillIdx, this.dummy.matrix);
           hillIdx++;
 
-          // Perched tree cluster on hill skirt
+          // Scattered tree cluster perched cleanly on lower meadow skirt of hill
           for (let t = 0; t < 2 && treeIdx < COUNTRY_TREE_COUNT; t++) {
-            const tx = wx + (t === 0 ? -3.1 : 2.9) * hs * 0.55;
-            const tz = wz + (t === 0 ? 2.4 : -2.6) * hs * 0.55;
-            const ts = 0.85 + (((h >> (t * 4 + 16)) & 3) * 0.18);
-            this.dummy.position.set(tx, 0.55 * ts + hh * 1.1, tz);
+            const tx = wx + (t === 0 ? -0.45 : 0.42) * rad;
+            const tz = wz + (t === 0 ? 0.36 : -0.38) * rad;
+            if (this.minDistSqToRoute(tx, tz) < 8.6 * 8.6) continue;
+            const ts = 0.88 + (((h >> (t * 4 + 16)) & 3) * 0.20);
+            this.dummy.position.set(tx, 0.52 * ts + hh * 0.28, tz);
             this.dummy.rotation.set(0, 0, 0);
             this.dummy.scale.set(ts, ts, ts);
             this.dummy.updateMatrix();
             st.countryTreesTrunk.setMatrixAt(treeIdx, this.dummy.matrix);
 
-            this.dummy.position.set(tx, 1.52 * ts + hh * 1.1, tz);
-            this.dummy.scale.set(ts * 1.15, ts * 1.18, ts * 1.15);
+            this.dummy.position.set(tx, 1.48 * ts + hh * 0.28, tz);
+            this.dummy.scale.set(ts * 1.15, ts * 1.22, ts * 1.15);
             this.dummy.updateMatrix();
             st.countryTreesCrown.setMatrixAt(treeIdx, this.dummy.matrix);
             treeIdx++;
           }
         } else if (treeIdx < COUNTRY_TREE_COUNT) {
-          // Meadow cluster of 2-3 rounded Apple Maps trees
           const clusterCount = 2 + (h & 1);
           for (let t = 0; t < clusterCount && treeIdx < COUNTRY_TREE_COUNT; t++) {
-            const ox = (((h >> (t * 4)) & 7) - 3.5) * 1.25;
-            const oz = (((h >> (t * 4 + 10)) & 7) - 3.5) * 1.25;
+            const ox = (((h >> (t * 4)) & 7) - 3.5) * 1.3;
+            const oz = (((h >> (t * 4 + 10)) & 7) - 3.5) * 1.3;
             const tx = wx + ox;
             const tz = wz + oz;
             if (this.minDistSqToRoute(tx, tz) < 7.8 * 7.8 || this.minDistSqToRiver(tx, tz) < 5.6 * 5.6) {
               continue;
             }
-            const ts = 0.88 + (((h >> (t * 3 + 18)) & 3) * 0.22);
+            const ts = 0.90 + (((h >> (t * 3 + 18)) & 3) * 0.24);
             this.dummy.position.set(tx, 0.5 * ts, tz);
             this.dummy.rotation.set(0, 0, 0);
             this.dummy.scale.set(ts, ts, ts);
             this.dummy.updateMatrix();
             st.countryTreesTrunk.setMatrixAt(treeIdx, this.dummy.matrix);
 
-            this.dummy.position.set(tx, 1.48 * ts, tz);
-            this.dummy.scale.set(ts * 1.15, ts * 1.18, ts * 1.15);
+            this.dummy.position.set(tx, 1.50 * ts, tz);
+            this.dummy.scale.set(ts * 1.16, ts * 1.22, ts * 1.16);
             this.dummy.updateMatrix();
             st.countryTreesCrown.setMatrixAt(treeIdx, this.dummy.matrix);
             treeIdx++;
@@ -2905,6 +3702,12 @@ export class Maps3DScene {
     this.dummy.rotation.set(0, 0, 0);
     this.dummy.scale.set(0.01, 0.01, 0.01);
     this.dummy.updateMatrix();
+    for (let i = fenceIdx; i < COUNTRY_FENCE_COUNT; i++) {
+      st.countryFenceMesh.setMatrixAt(i, this.dummy.matrix);
+    }
+    for (let i = meadowIdx; i < COUNTRY_MEADOW_COUNT; i++) {
+      st.countryMeadowsMesh.setMatrixAt(i, this.dummy.matrix);
+    }
     for (let i = hillIdx; i < COUNTRY_HILL_COUNT; i++) {
       st.countryHillsMesh.setMatrixAt(i, this.dummy.matrix);
       st.countryHillCapsMesh.setMatrixAt(i, this.dummy.matrix);
@@ -2920,6 +3723,7 @@ export class Maps3DScene {
     }
 
     st.countryFenceMesh.instanceMatrix.needsUpdate = true;
+    st.countryMeadowsMesh.instanceMatrix.needsUpdate = true;
     st.countryHillsMesh.instanceMatrix.needsUpdate = true;
     st.countryHillCapsMesh.instanceMatrix.needsUpdate = true;
     st.countryTreesTrunk.instanceMatrix.needsUpdate = true;
@@ -2932,6 +3736,7 @@ export class Maps3DScene {
   private updateThreeScene(
     st: ThreeMapsState,
     route: BiomeRouteGraph,
+    displayBiome: MapBiomeKind,
     width: number,
     height: number,
     focalCenterX: number,
@@ -2939,12 +3744,19 @@ export class Maps3DScene {
     dt: number,
     audio: AudioFrameMetrics,
     reduceMotion: boolean,
-    turnInfo: { direction: UpcomingTurnDirection; distanceMeters: number; streetName: string }
+    turnInfo: { direction: UpcomingTurnDirection; distanceMeters: number; streetName: string },
+    blendT: number,
+    biomeTransitionPulse: number
   ): void {
-    const biome = this.env.biome;
     const timeOfDay = this.env.timeOfDay;
-    const camSpec = BIOME_CAMERA_SPECS[biome];
-    this.applyBiomeAndPaletteToThree(st, biome, timeOfDay);
+    this.applyBiomeAndPaletteToThree(
+      st,
+      displayBiome,
+      timeOfDay,
+      this.fromTimeOfDay,
+      blendT,
+      biomeTransitionPulse
+    );
 
     if (this.width !== width || this.height !== height) {
       this.width = width;
@@ -2959,12 +3771,12 @@ export class Maps3DScene {
     const targetX = this.tmpRouteSample.x;
     const targetZ = this.tmpRouteSample.z;
     const targetHeading = this.tmpRouteSample.heading;
-    const bankGain = biome === 'highway' ? 2.4 : 1.65;
+    const bankGain = displayBiome === 'highway' ? 2.4 : 1.65;
     const targetBank = Math.max(-0.14, Math.min(0.14, -this.tmpRouteSample.curvature * bankGain));
 
     // Smooth critically-damped sedan & orbiting chase-camera motion
     const carRate = 1 - Math.exp(-dt * 12.0);
-    const chaseRate = 1 - Math.exp(-dt * (biome === 'highway' ? 5.2 : 4.4));
+    const chaseRate = 1 - Math.exp(-dt * (displayBiome === 'highway' ? 5.2 : 4.4));
     this.smoothedCarX += (targetX - this.smoothedCarX) * carRate;
     this.smoothedCarZ += (targetZ - this.smoothedCarZ) * carRate;
     this.smoothedCarHeading += wrapAngle(targetHeading - this.smoothedCarHeading) * carRate;
@@ -2995,8 +3807,12 @@ export class Maps3DScene {
     }
     st.carTaillightMat.color.copy(this.tmpColor);
 
-    // Orbiting 2.5D chase camera per biome + Split-View setViewOffset framing
-    const camFov = camSpec.fov + (reduceMotion ? 0 : this.beatPulse * 1.35);
+    // Orbiting 2.5D chase camera per biome + Portrait aspect widening + Split-View setViewOffset framing
+    const aspect = width / Math.max(1, height);
+    const portraitT = clamp01((0.85 - aspect) / 0.35);
+    const effDist = this.curCamDist * (1 + portraitT * 0.16);
+    const effHeight = this.curCamHeight * (1 + portraitT * 0.12);
+    const camFov = this.curCamFov + portraitT * 14 + (reduceMotion ? 0 : this.beatPulse * 1.35);
     if (Math.abs(st.camera.fov - camFov) > 0.05) {
       st.camera.fov = camFov;
       st.camera.updateProjectionMatrix();
@@ -3009,29 +3825,29 @@ export class Maps3DScene {
 
     const chaseTx = Math.sin(this.chaseHeading);
     const chaseTz = -Math.cos(this.chaseHeading);
-    const camX = this.smoothedCarX - chaseTx * camSpec.distance;
-    const camZ = this.smoothedCarZ - chaseTz * camSpec.distance;
-    route.sampleAt(travel + camSpec.lookAhead, this.tmpRouteSampleB);
+    const camX = this.smoothedCarX - chaseTx * effDist;
+    const camZ = this.smoothedCarZ - chaseTz * effDist;
+    route.sampleAt(travel + this.curLookAhead, this.tmpRouteSampleB);
     const lookX =
-      this.tmpRouteSampleB.x * 0.48 + (this.smoothedCarX + chaseTx * camSpec.lookAhead) * 0.52;
+      this.tmpRouteSampleB.x * 0.48 + (this.smoothedCarX + chaseTx * this.curLookAhead) * 0.52;
     const lookZ =
-      this.tmpRouteSampleB.z * 0.48 + (this.smoothedCarZ + chaseTz * camSpec.lookAhead) * 0.52;
+      this.tmpRouteSampleB.z * 0.48 + (this.smoothedCarZ + chaseTz * this.curLookAhead) * 0.52;
 
-    st.camera.position.set(camX, camSpec.height, camZ);
-    st.camera.lookAt(lookX, camSpec.lookY, lookZ);
+    st.camera.position.set(camX, effHeight, camZ);
+    st.camera.lookAt(lookX, this.curLookY, lookZ);
     st.camera.updateMatrixWorld();
 
     // Keep ground plane centered beneath car (zero vertical seam)
-    st.groundMesh.position.set(this.smoothedCarX, -0.02, this.smoothedCarZ);
+    st.groundMesh.position.set(this.smoothedCarX, -0.04, this.smoothedCarZ);
 
     // Update curved 2D XZ road, shoulder, blue route, and countryside river ribbons
-    this.updateRibbons2DXZ(st, route, biome, travel);
+    this.updateRibbons2DXZ(st, route, displayBiome, travel);
 
     // Lane dashes along curved 2D XZ road
     const dashStep = 5.4;
     const baseDash = Math.floor(Math.max(0, travel - ROAD_LOOK_BACK) / dashStep);
     let dashIdx = 0;
-    const lanesPerRow = biome === 'highway' ? 3 : 2;
+    const lanesPerRow = displayBiome === 'highway' ? 3 : 2;
     const rowCount = Math.floor(LANE_DASH_COUNT / lanesPerRow);
     for (let i = 0; i < rowCount; i++) {
       const s = (baseDash + i) * dashStep;
@@ -3040,12 +3856,12 @@ export class Maps3DScene {
       const rz = this.tmpRouteSample.tx;
       const yaw = -this.tmpRouteSample.heading;
 
-      if (biome === 'highway') {
+      if (displayBiome === 'highway') {
         for (let l = 0; l < 3 && dashIdx < LANE_DASH_COUNT; l++) {
           const off = HIGHWAY_LANE_OFFSETS[l];
           this.dummy.position.set(
             this.tmpRouteSample.x + rx * off,
-            0.048,
+            0.052,
             this.tmpRouteSample.z + rz * off
           );
           this.dummy.rotation.set(0, yaw, 0);
@@ -3053,22 +3869,22 @@ export class Maps3DScene {
           this.dummy.updateMatrix();
           st.laneDashMesh.setMatrixAt(dashIdx++, this.dummy.matrix);
         }
-      } else if (biome === 'countryside') {
-        // Subtle twin center-line dashes for scenic 2-lane road
-        const off = 0.14;
+      } else if (displayBiome === 'countryside') {
+        // Clean outer-edge asphalt stripes so the center blue navigation ribbon reads crisply
+        const off = Math.max(0.75, this.curRoadHalfW - 0.24);
         this.dummy.position.set(
           this.tmpRouteSample.x - rx * off,
-          0.046,
+          0.050,
           this.tmpRouteSample.z - rz * off
         );
         this.dummy.rotation.set(0, yaw, 0);
-        this.dummy.scale.set(0.75, 1, 0.9);
+        this.dummy.scale.set(0.72, 1, 0.95);
         this.dummy.updateMatrix();
         st.laneDashMesh.setMatrixAt(dashIdx++, this.dummy.matrix);
 
         this.dummy.position.set(
           this.tmpRouteSample.x + rx * off,
-          0.046,
+          0.050,
           this.tmpRouteSample.z + rz * off
         );
         this.dummy.updateMatrix();
@@ -3077,7 +3893,7 @@ export class Maps3DScene {
         const off = 1.75;
         this.dummy.position.set(
           this.tmpRouteSample.x - rx * off,
-          0.048,
+          0.052,
           this.tmpRouteSample.z - rz * off
         );
         this.dummy.rotation.set(0, yaw, 0);
@@ -3087,7 +3903,7 @@ export class Maps3DScene {
 
         this.dummy.position.set(
           this.tmpRouteSample.x + rx * off,
-          0.048,
+          0.052,
           this.tmpRouteSample.z + rz * off
         );
         this.dummy.updateMatrix();
@@ -3102,15 +3918,21 @@ export class Maps3DScene {
     }
     st.laneDashMesh.instanceMatrix.needsUpdate = true;
 
-    // Animated route chevrons gliding ahead along 2D spline
+    // Animated route chevrons gliding ahead along 2D spline + synced unified turn lead-in
     const chevStep = 5.0;
     const chevPhase = (travel * 1.45) % chevStep;
+    const turnBiasStrength =
+      turnInfo.direction !== 'straight' && turnInfo.distanceMeters <= 70
+        ? clamp01(1 - turnInfo.distanceMeters / 70)
+        : 0;
+    const turnBiasSign = turnInfo.direction === 'left' ? 1 : turnInfo.direction === 'right' ? -1 : 0;
     for (let i = 0; i < CHEVRON_COUNT; i++) {
       const s = travel + 2.4 + i * chevStep - chevPhase;
       route.sampleAt(Math.max(0, s), this.tmpRouteSample);
       const pulseScale = 0.88 + this.beatPulse * 0.22;
-      this.dummy.position.set(this.tmpRouteSample.x, 0.072, this.tmpRouteSample.z);
-      this.dummy.rotation.set(0, -this.tmpRouteSample.heading, 0);
+      const leadYaw = i >= 1 ? turnBiasSign * 0.14 * turnBiasStrength : 0;
+      this.dummy.position.set(this.tmpRouteSample.x, 0.098, this.tmpRouteSample.z);
+      this.dummy.rotation.set(0, -this.tmpRouteSample.heading + leadYaw, 0);
       this.dummy.scale.set(pulseScale, 1, pulseScale);
       this.dummy.updateMatrix();
       st.chevronMesh.setMatrixAt(i, this.dummy.matrix);
@@ -3118,12 +3940,12 @@ export class Maps3DScene {
     st.chevronMesh.instanceMatrix.needsUpdate = true;
 
     // Populate route & river clearance corridor once for active biome
-    this.sampleRouteClearance(route, travel, biome === 'countryside');
+    this.sampleRouteClearance(route, travel, displayBiome === 'countryside');
 
-    if (biome === 'cityscape') {
+    if (displayBiome === 'cityscape') {
       this.updateCityscapeThree(st, route, travel, timeSeconds, camX, camZ);
-    } else if (biome === 'highway') {
-      this.updateHighwayThree(st, route, travel, camX, camZ);
+    } else if (displayBiome === 'highway') {
+      this.updateHighwayThree(st, route, travel, camX, camZ, camFov, turnInfo.direction);
     } else {
       this.updateCountrysideThree(st, route, travel, camX, camZ);
     }
@@ -3138,6 +3960,7 @@ export class Maps3DScene {
   private renderCanvas2DFallback(
     ctx: CanvasRenderingContext2D,
     route: BiomeRouteGraph,
+    biome: MapBiomeKind,
     width: number,
     height: number,
     focalLeft: number,
@@ -3146,14 +3969,17 @@ export class Maps3DScene {
     dt: number,
     audio: AudioFrameMetrics,
     reduceMotion: boolean,
-    turnInfo: { direction: UpcomingTurnDirection; distanceMeters: number; streetName: string }
+    turnInfo: { direction: UpcomingTurnDirection; distanceMeters: number; streetName: string },
+    blendT: number
   ): void {
-    const biome = this.env.biome;
     const timeOfDay = this.env.timeOfDay;
+    const fromTime = this.fromTimeOfDay;
+    const palA = MAP_PALETTES[fromTime];
     const p = MAP_PALETTES[timeOfDay];
     const camSpec = BIOME_CAMERA_SPECS[biome];
-    const roadHalfW = camSpec.roadHalfW;
+    const roadHalfW = this.curRoadHalfW;
     const cx = focalLeft + focalWidth * 0.5;
+    const isPortrait = focalWidth < height * 0.85;
     const horizonY = height * (biome === 'cityscape' ? 0.36 : biome === 'highway' ? 0.38 : 0.37);
     const travel = this.travelDistance;
 
@@ -3171,11 +3997,13 @@ export class Maps3DScene {
 
     const chaseSin = Math.sin(this.chaseHeading);
     const chaseCos = Math.cos(this.chaseHeading);
-    const camDist = camSpec.distance;
+    const camDist = this.curCamDist * (isPortrait ? 1.12 : 1.0);
     const camX = this.smoothedCarX - chaseSin * camDist;
     const camZ = this.smoothedCarZ - chaseCos * camDist;
-    const camHeight = camSpec.height;
-    const focalLen = Math.min(focalWidth, height) * (biome === 'cityscape' ? 0.82 : 0.90);
+    const camHeight = this.curCamHeight * (isPortrait ? 1.08 : 1.0);
+    const focalLen = isPortrait
+      ? focalWidth * 1.16
+      : Math.min(focalWidth, height) * (biome === 'cityscape' ? 0.82 : 0.90);
 
     const worldToCamX = (wx: number, wz: number): number => {
       const dx = wx - camX;
@@ -3189,30 +4017,66 @@ export class Maps3DScene {
     };
 
     ctx.save();
-    // 1. Full-bleed Sky / Horizon Gradient (zero vertical clip seam)
+    // 1. Full-bleed Sky / Horizon Gradient (smoothly blended across Auto transitions)
     const skyGrad = ctx.createLinearGradient(0, 0, 0, horizonY + 14);
-    skyGrad.addColorStop(0, p.skyTop);
-    skyGrad.addColorStop(0.55, p.skyMid);
-    skyGrad.addColorStop(1, p.skyHorizon);
+    skyGrad.addColorStop(
+      0,
+      lerpHexCss(parseHexNumber(palA.skyTop), parseHexNumber(p.skyTop), blendT)
+    );
+    skyGrad.addColorStop(
+      0.55,
+      lerpHexCss(parseHexNumber(palA.skyMid), parseHexNumber(p.skyMid), blendT)
+    );
+    skyGrad.addColorStop(
+      1,
+      lerpHexCss(parseHexNumber(palA.skyHorizon), parseHexNumber(p.skyHorizon), blendT)
+    );
     ctx.fillStyle = skyGrad;
     ctx.fillRect(0, 0, width, horizonY + 14);
 
-    if (timeOfDay === 'sunset') {
+    const sunsetFactor =
+      (fromTime === 'sunset' ? 1 - blendT : 0) + (timeOfDay === 'sunset' ? blendT : 0);
+    if (sunsetFactor > 0.03) {
       const sunGrad = ctx.createRadialGradient(cx, horizonY, 8, cx, horizonY, focalWidth * 0.42);
-      sunGrad.addColorStop(0, 'rgba(255, 224, 178, 0.78)');
-      sunGrad.addColorStop(0.45, 'rgba(244, 162, 97, 0.32)');
+      sunGrad.addColorStop(0, `rgba(255, 224, 178, ${(0.78 * sunsetFactor).toFixed(3)})`);
+      sunGrad.addColorStop(0.45, `rgba(244, 162, 97, ${(0.32 * sunsetFactor).toFixed(3)})`);
       sunGrad.addColorStop(1, 'rgba(244, 162, 97, 0)');
       ctx.fillStyle = sunGrad;
       ctx.fillRect(0, 0, width, horizonY + 64);
     }
 
+    const nightFactor =
+      (fromTime === 'night' ? 1 - blendT : 0) + (timeOfDay === 'night' ? blendT : 0);
+    if (nightFactor > 0.03) {
+      ctx.fillStyle = `rgba(226, 232, 240, ${(0.55 * nightFactor).toFixed(3)})`;
+      for (let s = 0; s < 22; s++) {
+        const sh = hashUint(s * 149 + 19);
+        const sx = (sh % Math.max(40, width - 20)) + 10;
+        const sy = ((sh >> 8) % Math.max(24, Math.round(horizonY * 0.72))) + 10;
+        ctx.fillRect(sx, sy, (sh & 1) === 0 ? 1.8 : 1.1, (sh & 1) === 0 ? 1.8 : 1.1);
+      }
+      ctx.fillStyle = `rgba(14, 21, 36, ${(0.42 * nightFactor).toFixed(3)})`;
+      const skyStep = Math.max(26, Math.round(width / 16));
+      for (let b = 0; b < 16; b++) {
+        const bh = 8 + (hashUint(b * 61 + 7) % 18);
+        ctx.fillRect(b * skyStep, horizonY - bh + 2, skyStep - 3, bh);
+      }
+    }
+
     // 2. Full-bleed Biome Ground Plane
-    ctx.fillStyle =
+    const groundAHex =
       biome === 'countryside'
-        ? p.countryGroundCss
+        ? palA.countryGroundHex
         : biome === 'highway'
-        ? p.highwayGroundCss
-        : p.groundCss;
+        ? palA.highwayGroundHex
+        : palA.groundHex;
+    const groundBHex =
+      biome === 'countryside'
+        ? p.countryGroundHex
+        : biome === 'highway'
+        ? p.highwayGroundHex
+        : p.groundHex;
+    ctx.fillStyle = lerpHexCss(groundAHex, groundBHex, blendT);
     ctx.fillRect(0, horizonY, width, height - horizonY);
 
     // 3. Project curved 2D XZ road ribbon into chase-camera screen coordinates
@@ -3270,18 +4134,47 @@ export class Maps3DScene {
             ctx.fillRect(sx - bw * 0.5, sy - bh, bw * 0.72, bh);
             ctx.fillStyle = p.buildingShadedCss;
             ctx.fillRect(sx + bw * 0.22, sy - bh, bw * 0.28, bh);
+
+            // Multi-tier setback crown
+            let topY = sy - bh;
+            if (bh > 20) {
+              const sH = bh * 0.30;
+              ctx.fillStyle = p.buildingRoofCss;
+              ctx.fillRect(sx - bw * 0.34, topY - sH, bw * 0.68, sH);
+              topY -= sH;
+            }
             ctx.fillStyle = p.buildingRoofCss;
-            ctx.fillRect(sx - bw * 0.46, sy - bh - sc * 0.2, bw * 0.92, Math.max(1.5, sc * 0.24));
+            ctx.fillRect(sx - bw * 0.44, topY - sc * 0.18, bw * 0.88, Math.max(1.5, sc * 0.22));
             if (p.windowGlow > 0.05 && bh > 12) {
               ctx.fillStyle =
-                timeOfDay === 'sunset' ? 'rgba(253, 230, 138, 0.45)' : 'rgba(226, 232, 240, 0.36)';
-              ctx.fillRect(sx - bw * 0.36, sy - bh * 0.68, bw * 0.52, Math.max(1.4, sc * 0.14));
-              ctx.fillRect(sx - bw * 0.36, sy - bh * 0.38, bw * 0.52, Math.max(1.4, sc * 0.14));
+                timeOfDay === 'sunset' ? 'rgba(253, 230, 138, 0.42)' : 'rgba(226, 232, 240, 0.34)';
+              for (let row = 0; row < 4; row++) {
+                const wy = sy - bh * (0.22 + row * 0.19);
+                for (let col = 0; col < 3; col++) {
+                  if (((h >> (row + col)) & 3) === 0) continue;
+                  ctx.fillRect(
+                    sx - bw * 0.38 + col * (bw * 0.22),
+                    wy,
+                    Math.max(2, bw * 0.14),
+                    Math.max(1.5, sc * 0.16)
+                  );
+                }
+              }
             }
           }
         }
       }
     } else if (biome === 'countryside') {
+      // Soft sage meadow strata & horizon mist before road
+      ctx.fillStyle = p.meadowAltCss;
+      for (let m = 4; m < ROAD_SEGMENTS; m += 10) {
+        const sc = this.swScale[m];
+        const sy = this.swScreenY[m];
+        ctx.beginPath();
+        ctx.ellipse(this.swLeftX[m] - sc * 7.5, sy + sc * 0.4, sc * 7.2, sc * 1.4, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
       // Curved river bend along right side of scenic road
       ctx.fillStyle = p.waterCss;
       ctx.beginPath();
@@ -3299,22 +4192,21 @@ export class Maps3DScene {
       ctx.closePath();
       ctx.fill();
 
-      // Rolling terraced low-poly hills, rounded Apple Maps trees, cottages & wooden fences
+      // Smooth rolling hills, rounded Apple Maps trees, cottages & scattered paddock fences
       for (let i = 2; i < ROAD_SEGMENTS; i += 4) {
         const sc = this.swScale[i];
         const sy = this.swScreenY[i];
-        const hW = sc * 8.4;
-        const hH = sc * 3.1;
+        const hW = sc * 9.6;
+        const hH = sc * 3.4;
         ctx.fillStyle = p.hillCss;
         ctx.beginPath();
-        ctx.ellipse(this.swLeftX[i] - sc * 9.5, sy, hW, hH, 0, Math.PI, Math.PI * 2);
+        ctx.ellipse(this.swLeftX[i] - sc * 10.2, sy, hW, hH, 0, Math.PI, Math.PI * 2);
         ctx.fill();
         ctx.fillStyle = p.hillTopCss;
         ctx.beginPath();
-        ctx.ellipse(this.swLeftX[i] - sc * 9.5, sy - hH * 0.45, hW * 0.58, hH * 0.52, 0, Math.PI, Math.PI * 2);
+        ctx.ellipse(this.swLeftX[i] - sc * 6.8, sy, hW * 0.65, hH * 0.72, 0, Math.PI, Math.PI * 2);
         ctx.fill();
 
-        // Cozy distant cottage/barn every third step
         if (i % 12 === 2) {
           const bx = this.swLeftX[i] - sc * 6.4;
           const bw = sc * 2.5;
@@ -3330,7 +4222,6 @@ export class Maps3DScene {
           ctx.fill();
         }
 
-        // Rounded Apple Maps tree clusters
         const trR = Math.max(2.5, sc * 1.05);
         ctx.fillStyle = p.treeFoliageCss;
         ctx.beginPath();
@@ -3339,13 +4230,12 @@ export class Maps3DScene {
         ctx.arc(this.swRightX[i] + sc * 2.4, sy - trR * 1.15, trR * 0.92, 0, Math.PI * 2);
         ctx.fill();
 
-        // Roadside wooden fence posts
-        ctx.fillStyle = p.fenceCss;
-        ctx.fillRect(this.swLeftX[i] - sc * 1.25, sy - sc * 0.65, Math.max(1.5, sc * 0.22), sc * 0.65);
-        ctx.fillRect(this.swRightX[i] + sc * 1.05, sy - sc * 0.65, Math.max(1.5, sc * 0.22), sc * 0.65);
+        if ((i % 12) < 4) {
+          ctx.fillStyle = p.fenceCss;
+          ctx.fillRect(this.swLeftX[i] - sc * 2.1, sy - sc * 0.55, Math.max(1.5, sc * 0.2), sc * 0.55);
+        }
       }
     } else {
-      // Highway: wooded Apple Maps shoulders flanking curved expressway
       for (let i = 2; i < ROAD_SEGMENTS; i += 3) {
         const sc = this.swScale[i];
         const sy = this.swScreenY[i];
@@ -3361,21 +4251,21 @@ export class Maps3DScene {
     }
 
     // 5. Curved Road Shoulder & Asphalt Polygon
-    ctx.fillStyle = p.shoulderCss;
+    ctx.fillStyle = lerpHexCss(palA.shoulderHex, p.shoulderHex, blendT);
     ctx.beginPath();
     for (let i = 0; i <= ROAD_SEGMENTS; i++) {
-      const shW = this.swScale[i] * camSpec.shoulderExtraW;
+      const shW = this.swScale[i] * this.curShoulderExtraW;
       if (i === 0) ctx.moveTo(this.swLeftX[i] - shW, this.swScreenY[i]);
       else ctx.lineTo(this.swLeftX[i] - shW, this.swScreenY[i]);
     }
     for (let i = ROAD_SEGMENTS; i >= 0; i--) {
-      const shW = this.swScale[i] * camSpec.shoulderExtraW;
+      const shW = this.swScale[i] * this.curShoulderExtraW;
       ctx.lineTo(this.swRightX[i] + shW, this.swScreenY[i]);
     }
     ctx.closePath();
     ctx.fill();
 
-    ctx.fillStyle = p.roadCss;
+    ctx.fillStyle = lerpHexCss(palA.roadHex, p.roadHex, blendT);
     ctx.beginPath();
     for (let i = 0; i <= ROAD_SEGMENTS; i++) {
       if (i === 0) ctx.moveTo(this.swLeftX[i], this.swScreenY[i]);
@@ -3387,16 +4277,16 @@ export class Maps3DScene {
     ctx.closePath();
     ctx.fill();
 
-    // 6. Glowing Cyan / Apple-Blue Navigation Route Ribbon
+    // 6. Glowing Cyan / Apple-Blue Navigation Route Ribbon (visible in ALL 3 biomes including Countryside)
     ctx.fillStyle = p.routePrimaryCss;
     ctx.beginPath();
     for (let i = 0; i <= ROAD_SEGMENTS; i++) {
-      const rw = this.swScale[i] * camSpec.routeHalfW;
+      const rw = this.swScale[i] * this.curRouteHalfW;
       if (i === 0) ctx.moveTo(this.swCenterX[i] - rw, this.swScreenY[i]);
       else ctx.lineTo(this.swCenterX[i] - rw, this.swScreenY[i]);
     }
     for (let i = ROAD_SEGMENTS; i >= 0; i--) {
-      const rw = this.swScale[i] * camSpec.routeHalfW;
+      const rw = this.swScale[i] * this.curRouteHalfW;
       ctx.lineTo(this.swCenterX[i] + rw, this.swScreenY[i]);
     }
     ctx.closePath();
@@ -3405,25 +4295,25 @@ export class Maps3DScene {
     ctx.fillStyle = p.routeGlowCss;
     ctx.beginPath();
     for (let i = 0; i <= ROAD_SEGMENTS; i++) {
-      const rw = this.swScale[i] * (camSpec.routeHalfW * 0.42);
+      const rw = this.swScale[i] * (this.curRouteHalfW * 0.42);
       if (i === 0) ctx.moveTo(this.swCenterX[i] - rw, this.swScreenY[i]);
       else ctx.lineTo(this.swCenterX[i] - rw, this.swScreenY[i]);
     }
     for (let i = ROAD_SEGMENTS; i >= 0; i--) {
-      const rw = this.swScale[i] * (camSpec.routeHalfW * 0.42);
+      const rw = this.swScale[i] * (this.curRouteHalfW * 0.42);
       ctx.lineTo(this.swCenterX[i] + rw, this.swScreenY[i]);
     }
     ctx.closePath();
     ctx.fill();
 
-    // Dashed lane dividers
+    // Dashed lane / edge dividers
     ctx.strokeStyle = p.laneDashCss;
     ctx.lineWidth = 2;
     const dashShift = Math.floor((travel * 0.7) % 4);
     for (let i = 2 + dashShift; i < ROAD_SEGMENTS - 2; i += 4) {
       const sc = this.swScale[i];
       const scNext = this.swScale[i + 2];
-      const laneFrac = biome === 'countryside' ? 0.05 : 0.52;
+      const laneFrac = biome === 'countryside' ? 0.88 : 0.52;
       const off = sc * (roadHalfW * laneFrac);
       const offNext = scNext * (roadHalfW * laneFrac);
       ctx.beginPath();
@@ -3434,7 +4324,7 @@ export class Maps3DScene {
       ctx.stroke();
     }
 
-    // Highway elevated white-railed overpasses & green overhead gantry signs spanning the road
+    // Highway elevated white-railed overpasses & dynamic overhead gantries
     if (biome === 'highway') {
       const opIdx = Math.min(ROAD_SEGMENTS - 8, 22 + Math.floor((travel * 0.45) % 24));
       const sc = this.swScale[opIdx];
@@ -3451,43 +4341,60 @@ export class Maps3DScene {
       ctx.fillStyle = p.overpassRailCss;
       ctx.fillRect(deckX, deckY - Math.max(2, sc * 0.28), spanW, Math.max(2, sc * 0.28));
 
-      // Overhead green interstate gantry sign closer ahead
-      const signIdx = Math.min(ROAD_SEGMENTS - 4, 42 + Math.floor((travel * 0.45) % 18));
+      const signIdx = Math.min(ROAD_SEGMENTS - 6, 42 + Math.floor((travel * 0.45) % 18));
       const ssc = this.swScale[signIdx];
       const ssy = this.swScreenY[signIdx];
-      const gY = ssy - ssc * 4.6;
-      const boardW = Math.max(42, ssc * 6.4);
-      const boardH = Math.max(14, ssc * 2.1);
+      const gY = ssy - ssc * 4.9;
+      const boardW = Math.min(focalWidth * 0.52, Math.max(54, ssc * 5.2));
+      const boardH = boardW * 0.31;
       ctx.strokeStyle = '#94a3b8';
       ctx.lineWidth = Math.max(1.5, ssc * 0.22);
       ctx.beginPath();
       ctx.moveTo(this.swLeftX[signIdx] - ssc * 0.8, ssy);
-      ctx.lineTo(this.swLeftX[signIdx] - ssc * 0.8, gY);
-      ctx.lineTo(this.swRightX[signIdx] + ssc * 0.8, gY);
+      ctx.lineTo(this.swLeftX[signIdx] - ssc * 0.8, gY - boardH * 0.12);
+      ctx.lineTo(this.swRightX[signIdx] + ssc * 0.8, gY - boardH * 0.12);
       ctx.lineTo(this.swRightX[signIdx] + ssc * 0.8, ssy);
       ctx.stroke();
 
-      drawRoundedRectPath(
-        ctx,
-        this.swCenterX[signIdx] - boardW * 0.5,
-        gY - boardH * 0.45,
-        boardW,
-        boardH,
-        4
+      const swGantryIdx = Math.floor(travel / 44) + 1;
+      const swDesc = buildHighwayGantryDescriptor(
+        swGantryIdx,
+        36 - (travel % 44),
+        this.currentTrackRef,
+        this.cachedLyricsRef,
+        this.currentBpmVal,
+        turnInfo.direction
       );
-      ctx.fillStyle = '#0c6b43';
+      const bx = this.swCenterX[signIdx] - boardW * 0.5;
+      const by = gY + 2;
+      drawRoundedRectPath(ctx, bx, by, boardW, boardH, 4);
+      ctx.fillStyle = '#0b6640';
       ctx.fill();
       ctx.strokeStyle = '#ffffff';
       ctx.lineWidth = 1.2;
       ctx.stroke();
+      if (boardW >= 62) {
+        ctx.fillStyle = '#ffffff';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.font = `700 ${Math.max(8, Math.round(boardH * 0.28))}px 'SF Pro Display', -apple-system, BlinkMacSystemFont, sans-serif`;
+        ctx.fillText(`${swDesc.header}`, this.swCenterX[signIdx], by + boardH * 0.34, boardW - 10);
+        ctx.fillStyle = '#fde68a';
+        ctx.fillText(
+          `${swDesc.destination}  ${swDesc.arrowGlyph} ${swDesc.distanceLabel}`,
+          this.swCenterX[signIdx],
+          by + boardH * 0.72,
+          boardW - 10
+        );
+      }
     }
 
-    // 7. Sleek White Low-Poly CarPlay Sedan + Turning Yaw + Route Shield Pill
-    const carY = height * 0.76;
+    // 7. Sleek White Low-Poly CarPlay Sedan + Turning Yaw + Raised Route Shield Pill
+    const carY = height * (isPortrait ? 0.69 : 0.73);
     const carBob = reduceMotion ? 0 : Math.sin(timeSeconds * 7.5) * 1.3 - this.beatPulse * 2.2;
     const carRelYaw = wrapAngle(this.smoothedCarHeading - this.chaseHeading);
     const carTilt = Math.max(-0.24, Math.min(0.24, carRelYaw * 0.55 + this.smoothedCarBank * 0.6));
-    const carW = Math.max(38, Math.min(60, focalWidth * 0.058));
+    const carW = Math.max(40, Math.min(62, focalWidth * (isPortrait ? 0.11 : 0.058)));
     const carH = carW * 0.58;
 
     ctx.save();
@@ -3546,10 +4453,10 @@ export class Maps3DScene {
 
     ctx.restore();
 
-    // Road-anchored route shield pill cleanly behind sedan
-    const pillW = 68;
-    const pillH = 22;
-    const pillY = carY + carH * 0.72;
+    // Raised road-anchored route shield pill so it never clips the bottom viewport edge
+    const pillW = isPortrait ? 64 : 68;
+    const pillH = isPortrait ? 20 : 22;
+    const pillY = Math.min(height - pillH - (isPortrait ? 110 : 78), carY + carH * 0.56);
     drawRoundedRectPath(ctx, cx - pillW * 0.5, pillY, pillW, pillH, 8);
     ctx.fillStyle = '#0A84FF';
     ctx.fill();
@@ -3572,6 +4479,7 @@ export class Maps3DScene {
   private drawProjectedMilestones(
     ctx: CanvasRenderingContext2D,
     route: BiomeRouteGraph,
+    displayBiome: MapBiomeKind,
     width: number,
     height: number,
     focalLeft: number,
@@ -3580,18 +4488,23 @@ export class Maps3DScene {
   ): void {
     if (this.milestones.length === 0) return;
 
-    const biome = this.env.biome;
     const p = MAP_PALETTES[this.env.timeOfDay];
-    const camSpec = BIOME_CAMERA_SPECS[biome];
+    const camSpec = BIOME_CAMERA_SPECS[displayBiome];
     const travel = this.travelDistance;
     const cx = focalLeft + focalWidth * 0.5;
-    const horizonY = height * (biome === 'cityscape' ? 0.36 : biome === 'highway' ? 0.38 : 0.37);
-    const focalLen = Math.min(focalWidth, height) * (biome === 'cityscape' ? 0.82 : 0.90);
+    const isPortrait = focalWidth < height * 0.85;
+    const horizonY =
+      height * (displayBiome === 'cityscape' ? 0.36 : displayBiome === 'highway' ? 0.38 : 0.37);
+    const focalLen = isPortrait
+      ? focalWidth * 1.16
+      : Math.min(focalWidth, height) * (displayBiome === 'cityscape' ? 0.82 : 0.90);
     const st = this.threeActive ? this.threeState : null;
     const chaseSin = Math.sin(this.chaseHeading);
     const chaseCos = Math.cos(this.chaseHeading);
-    const camX = this.smoothedCarX - chaseSin * camSpec.distance;
-    const camZ = this.smoothedCarZ - chaseCos * camSpec.distance;
+    const effDist = this.curCamDist * (isPortrait ? 1.12 : 1.0);
+    const effHeight = this.curCamHeight * (isPortrait ? 1.08 : 1.0);
+    const camX = this.smoothedCarX - chaseSin * effDist;
+    const camZ = this.smoothedCarZ - chaseCos * effDist;
 
     let count = 0;
     for (let i = 0; i < this.milestones.length && count < MAX_PROJECTED_CALLOUTS; i++) {
@@ -3627,7 +4540,7 @@ export class Maps3DScene {
         const localX = dx * chaseCos + dz * chaseSin;
         const persp = focalLen / depth;
         sx = cx + localX * persp;
-        sy = horizonY + (camSpec.height - worldY) * persp * 0.62;
+        sy = horizonY + (effHeight - worldY) * persp * 0.62;
         sc = clamp01(1 - depth / 66) * 0.52 + 0.56;
       }
 
@@ -3773,27 +4686,58 @@ export class Maps3DScene {
     this.syncEnvironmentAndMilestones(track, lyrics, bpm, palette, scenePref, timePref);
 
     const biome = this.env.biome;
-    const camSpec = BIOME_CAMERA_SPECS[biome];
-    const route = this.routes[biome];
-
+    const targetSpec = BIOME_CAMERA_SPECS[biome];
     const dt = Math.max(0.001, Math.min(0.05, Number.isFinite(deltaSeconds) ? deltaSeconds : 0.016));
-    const biomeSwitched = this.activePoseBiome !== biome;
+
+    if (this.transitionActive) {
+      if (reduceMotion) {
+        this.transitionElapsed = this.transitionDuration;
+        this.transitionActive = false;
+      } else {
+        this.transitionElapsed = Math.min(this.transitionDuration, this.transitionElapsed + dt);
+        if (this.transitionElapsed >= this.transitionDuration) {
+          this.transitionActive = false;
+        }
+      }
+    }
+    const rawT = this.transitionActive
+      ? clamp01(this.transitionElapsed / Math.max(0.01, this.transitionDuration))
+      : 1;
+    const blendT = rawT * rawT * (3 - 2 * rawT);
+
+    this.curCamDist = lerpNum(this.fromCamDist, targetSpec.distance, blendT);
+    this.curCamHeight = lerpNum(this.fromCamHeight, targetSpec.height, blendT);
+    this.curCamFov = lerpNum(this.fromCamFov, targetSpec.fov, blendT);
+    this.curLookAhead = lerpNum(this.fromLookAhead, targetSpec.lookAhead, blendT);
+    this.curLookY = lerpNum(this.fromLookY, targetSpec.lookY, blendT);
+    this.curRoadHalfW = lerpNum(this.fromRoadHalfW, targetSpec.roadHalfW, blendT);
+    this.curShoulderExtraW = lerpNum(this.fromShoulderExtraW, targetSpec.shoulderExtraW, blendT);
+    this.curRouteHalfW = lerpNum(this.fromRouteHalfW, targetSpec.routeHalfW, blendT);
+
+    const activeBiome = !this.transitionActive || blendT >= 0.5 ? biome : this.fromBiome;
+    const biomeTransitionPulse =
+      this.fromBiome !== biome && this.transitionActive ? Math.sin(blendT * Math.PI) : 0;
+    this.displayBiome = activeBiome;
+    const activeCamSpec = BIOME_CAMERA_SPECS[activeBiome];
+    const route = this.routes[activeBiome];
+
+    const biomeSwitched = this.activePoseBiome !== activeBiome;
     if (
       didSeek ||
       biomeSwitched ||
       this.lastTimeSec < 0 ||
       Math.abs(timeSeconds - this.lastTimeSec) > 1.5
     ) {
-      this.travelDistance = Math.max(0, timeSeconds * 10.5 * camSpec.speedScale);
+      this.travelDistance = Math.max(0, timeSeconds * 10.5 * activeCamSpec.speedScale);
       route.sampleAt(this.travelDistance, this.tmpRouteSample);
       this.smoothedCarX = this.tmpRouteSample.x;
       this.smoothedCarZ = this.tmpRouteSample.z;
       this.smoothedCarHeading = this.tmpRouteSample.heading;
       this.smoothedCarBank = 0;
       this.chaseHeading = this.tmpRouteSample.heading;
-      this.activePoseBiome = biome;
+      this.activePoseBiome = activeBiome;
     } else if (!reduceMotion) {
-      const baseSpeed = (bpm / 100) * 10.2 * camSpec.speedScale;
+      const baseSpeed = (bpm / 100) * 10.2 * activeCamSpec.speedScale;
       const surge = audio.isDownbeat ? 2.4 : audio.beatDetected ? 1.2 : 0;
       this.travelDistance += (baseSpeed + surge) * dt;
     }
@@ -3807,25 +4751,21 @@ export class Maps3DScene {
       this.beatPulse = Math.max(0, this.beatPulse - dt * 3.8);
     }
 
-    const turnInfo = route.findUpcomingTurn(this.travelDistance);
-    if (
-      this.env.upcomingTurn !== turnInfo.direction ||
-      this.env.distanceToTurnMeters !== turnInfo.distanceMeters ||
-      this.env.upcomingStreetName !== turnInfo.streetName ||
-      this.env.routeShieldLabel !== camSpec.shieldLabel
-    ) {
-      this.env = {
-        biome,
-        timeOfDay: this.env.timeOfDay,
-        cameraDistance: camSpec.distance,
-        cameraHeight: camSpec.height,
-        cameraFov: camSpec.fov,
-        upcomingTurn: turnInfo.direction,
-        distanceToTurnMeters: turnInfo.distanceMeters,
-        upcomingStreetName: turnInfo.streetName,
-        routeShieldLabel: camSpec.shieldLabel,
-      };
-    }
+    const turnInfo = computeUnifiedLookaheadTurn(route, this.travelDistance);
+    this.env = {
+      biome,
+      timeOfDay: this.env.timeOfDay,
+      cameraDistance: this.curCamDist,
+      cameraHeight: this.curCamHeight,
+      cameraFov: this.curCamFov,
+      upcomingTurn: turnInfo.direction,
+      distanceToTurnMeters: turnInfo.distanceMeters,
+      upcomingStreetName: turnInfo.streetName,
+      routeShieldLabel: targetSpec.shieldLabel,
+      transitionProgress: blendT,
+      previousBiome: this.fromBiome,
+      previousTimeOfDay: this.fromTimeOfDay,
+    };
 
     const focalCenterX = focalLeft + focalWidth * 0.5;
     this.ensureThreeInitialized();
@@ -3834,6 +4774,7 @@ export class Maps3DScene {
       this.updateThreeScene(
         this.threeState,
         route,
+        activeBiome,
         safeW,
         safeH,
         focalCenterX,
@@ -3841,7 +4782,9 @@ export class Maps3DScene {
         dt,
         audio,
         reduceMotion,
-        turnInfo
+        turnInfo,
+        blendT,
+        biomeTransitionPulse
       );
       if (typeof ctx.drawImage === 'function') {
         ctx.drawImage(this.threeState.canvas, 0, 0, safeW, safeH);
@@ -3850,6 +4793,7 @@ export class Maps3DScene {
       this.renderCanvas2DFallback(
         ctx,
         route,
+        activeBiome,
         safeW,
         safeH,
         focalLeft,
@@ -3858,11 +4802,21 @@ export class Maps3DScene {
         dt,
         audio,
         reduceMotion,
-        turnInfo
+        turnInfo,
+        blendT
       );
     }
 
-    this.drawProjectedMilestones(ctx, route, safeW, safeH, focalLeft, focalWidth, timeSeconds);
+    this.drawProjectedMilestones(
+      ctx,
+      route,
+      activeBiome,
+      safeW,
+      safeH,
+      focalLeft,
+      focalWidth,
+      timeSeconds
+    );
 
     return this.env;
   }

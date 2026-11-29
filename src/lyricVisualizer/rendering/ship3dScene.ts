@@ -628,6 +628,8 @@ function createInfiniteHorizonGridMaterial(): THREE.ShaderMaterial {
   });
 }
 
+const VAPORWAVE_ACTIVE_ASTEROIDS = Math.round(ASTEROID_COUNT * 0.65);
+
 function createVaporwaveSkyMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     transparent: false,
@@ -663,8 +665,10 @@ function createVaporwaveSkyMaterial(): THREE.ShaderMaterial {
         } else {
           col = mix(floorCol, horCol, smoothstep(0.0, 0.42, h));
         }
-        float horBand = exp(-abs(h - 0.42) * 11.0);
-        col += vec3(0.12, 0.018, 0.14) * horBand * (0.55 + uBass * 0.45);
+        float horBand = exp(-abs(h - 0.42) * 8.5);
+        float lowerHaze = exp(-abs(h - 0.39) * 5.0);
+        col += vec3(0.08, 0.015, 0.11) * horBand * (0.45 + uBass * 0.35);
+        col += vec3(0.07, 0.016, 0.10) * lowerHaze;
         gl_FragColor = vec4(col, 1.0);
       }
     `,
@@ -679,7 +683,7 @@ function createVaporwaveSunMaterial(): THREE.ShaderMaterial {
     uniforms: {
       uTime: { value: 0.0 },
       uBass: { value: 0.0 },
-      uOpacity: { value: 0.74 },
+      uOpacity: { value: 0.50 },
     },
     vertexShader: `
       varying vec2 vUv;
@@ -698,7 +702,7 @@ function createVaporwaveSunMaterial(): THREE.ShaderMaterial {
         float r = length(p);
         if (r > 1.0) discard;
 
-        const float discR = 0.74;
+        const float discR = 0.72;
         float discAlpha = smoothstep(discR + 0.025, discR - 0.025, r);
         float yNorm = clamp((p.y + discR) / (2.0 * discR), 0.0, 1.0);
 
@@ -710,22 +714,23 @@ function createVaporwaveSunMaterial(): THREE.ShaderMaterial {
           sliceMask = smoothstep(gap - 0.04, gap + 0.04, bands);
         }
 
-        // Gradient from hot magenta bottom -> neon violet -> warm gold-cyan crest
-        vec3 cBot = vec3(1.00, 0.16, 0.55);   // #ff2a8d
-        vec3 cMid = vec3(0.76, 0.18, 0.98);   // #c22efa
-        vec3 cTop = vec3(1.00, 0.82, 0.42);   // #ffd16b
-        vec3 cCrest = vec3(0.18, 0.92, 1.00); // cyan rim highlight
+        // Tempered gradient from magenta bottom -> neon violet -> softer gold-cyan crest (~30% reduced glare)
+        vec3 cBot = vec3(0.84, 0.14, 0.48);
+        vec3 cMid = vec3(0.62, 0.14, 0.80);
+        vec3 cTop = vec3(0.86, 0.64, 0.34);
+        vec3 cCrest = vec3(0.16, 0.72, 0.84);
         vec3 discCol = mix(cBot, cMid, smoothstep(0.10, 0.54, yNorm));
         discCol = mix(discCol, cTop, smoothstep(0.54, 0.88, yNorm));
-        discCol = mix(discCol, cCrest, smoothstep(0.88, 1.0, yNorm) * 0.35);
-        discCol *= 0.84 + uBass * 0.16;
+        discCol = mix(discCol, cCrest, smoothstep(0.88, 1.0, yNorm) * 0.28);
+        discCol *= 0.72 + uBass * 0.12;
 
-        // Soft outer atmospheric Outrun corona halo (subtle so 2D lyrics stay razor-sharp)
-        float halo = exp(-max(0.0, r - discR * 0.88) * 5.8) * smoothstep(1.0, discR * 0.92, r);
-        vec3 haloCol = mix(vec3(0.95, 0.16, 0.62), vec3(0.48, 0.14, 0.92), clamp(vUv.y, 0.0, 1.0));
-        float haloAlpha = halo * (0.28 + uBass * 0.10);
+        // Soft outer atmospheric Outrun corona halo + gentle horizon mist blend
+        float halo = exp(-max(0.0, r - discR * 0.88) * 6.2) * smoothstep(1.0, discR * 0.92, r);
+        vec3 haloCol = mix(vec3(0.75, 0.14, 0.52), vec3(0.42, 0.12, 0.78), clamp(vUv.y, 0.0, 1.0));
+        float haloAlpha = halo * (0.18 + uBass * 0.06);
 
-        float bodyAlpha = discAlpha * sliceMask * uOpacity;
+        float horizonFade = smoothstep(0.02, 0.32, yNorm);
+        float bodyAlpha = discAlpha * sliceMask * uOpacity * (0.45 + 0.55 * horizonFade);
         float outAlpha = clamp(max(bodyAlpha, haloAlpha), 0.0, 1.0);
         if (outAlpha < 0.004) discard;
         vec3 outCol = mix(haloCol, discCol, clamp(bodyAlpha / max(outAlpha, 0.001), 0.0, 1.0));
@@ -1334,6 +1339,25 @@ export class Ship3DScene {
     return sum;
   }
 
+  private getPortraitFraming(width: number, height: number): {
+    portraitT: number;
+    xAmpScale: number;
+    camZ: number;
+    baseFov: number;
+    shipScale3D: number;
+  } {
+    const safeH = Math.max(1, height);
+    const aspect = Math.max(0.25, width / safeH);
+    const portraitT = Math.max(0, Math.min(1, (0.85 - aspect) / 0.35));
+    return {
+      portraitT,
+      xAmpScale: 1.0 - portraitT * 0.80,
+      camZ: 6.2 + portraitT * 2.4,
+      baseFov: 52 + portraitT * 12,
+      shipScale3D: 1.0 - portraitT * 0.34,
+    };
+  }
+
   /**
    * Zero-alloc C-infinity multi-harmonic flight spline position in world units.
    */
@@ -1342,12 +1366,16 @@ export class Ship3DScene {
     const time = Number.isFinite(t) ? t : 0;
     const w = 0.78 * this.currentBpmFactor;
     const amp = this.currentReduceMotion ? 0.25 : 1.0;
+    const { xAmpScale } = this.getPortraitFraming(this.width, this.height);
     const semY = this.computeSemanticVertical(time, 0);
-    let rawX = amp * (3.65 * Math.sin(w * time) + 1.15 * Math.sin(w * 0.47 * time + 0.85));
+    let rawX =
+      amp *
+      xAmpScale *
+      (3.65 * Math.sin(w * time) + 1.15 * Math.sin(w * 0.47 * time + 0.85));
     // Clamp negative X excursion in Split View so the left wingtip & contrail stay right of contentInsetLeft
     if (this.contentInsetLeft > 2 && this.width > 1) {
       const splitRatio = Math.min(0.62, this.contentInsetLeft / this.width);
-      const minSplitX = -4.2 + splitRatio * 4.1;
+      const minSplitX = (-4.2 + splitRatio * 4.1) * xAmpScale;
       if (rawX < minSplitX) {
         rawX = minSplitX + (rawX - minSplitX) * 0.18;
       }
@@ -1368,11 +1396,15 @@ export class Ship3DScene {
     const time = Number.isFinite(t) ? t : 0;
     const w = 0.78 * this.currentBpmFactor;
     const amp = this.currentReduceMotion ? 0.25 : 1.0;
+    const { xAmpScale } = this.getPortraitFraming(this.width, this.height);
     const w2 = w * 0.47;
     const wy1 = w * 0.65;
     const wy2 = w * 1.11;
     const semVy = this.computeSemanticVertical(time, 1);
-    target.x = amp * (3.65 * w * Math.cos(w * time) + 1.15 * w2 * Math.cos(w2 * time + 0.85));
+    target.x =
+      amp *
+      xAmpScale *
+      (3.65 * w * Math.cos(w * time) + 1.15 * w2 * Math.cos(w2 * time + 0.85));
     target.y =
       amp * (0.48 * wy1 * Math.cos(wy1 * time + 0.35) - 0.18 * wy2 * Math.sin(wy2 * time) + semVy);
     target.z = 0;
@@ -1387,12 +1419,15 @@ export class Ship3DScene {
     const time = Number.isFinite(t) ? t : 0;
     const w = 0.78 * this.currentBpmFactor;
     const amp = this.currentReduceMotion ? 0.25 : 1.0;
+    const { xAmpScale } = this.getPortraitFraming(this.width, this.height);
     const w2 = w * 0.47;
     const wy1 = w * 0.65;
     const wy2 = w * 1.11;
     const semAy = this.computeSemanticVertical(time, 2);
     target.x =
-      amp * (-3.65 * w * w * Math.sin(w * time) - 1.15 * w2 * w2 * Math.sin(w2 * time + 0.85));
+      amp *
+      xAmpScale *
+      (-3.65 * w * w * Math.sin(w * time) - 1.15 * w2 * w2 * Math.sin(w2 * time + 0.85));
     target.y =
       amp *
       (-0.48 * wy1 * wy1 * Math.sin(wy1 * time + 0.35) -
@@ -2820,10 +2855,10 @@ export class Ship3DScene {
     vaporSkyMesh.renderOrder = -1000;
     scene.add(vaporSkyMesh);
 
-    const vaporSunGeom = new THREE.PlaneGeometry(30, 30);
+    const vaporSunGeom = new THREE.PlaneGeometry(26, 26);
     const vaporSunMat = createVaporwaveSunMaterial();
     const vaporSunMesh = new THREE.Mesh(vaporSunGeom, vaporSunMat);
-    vaporSunMesh.position.set(0, 1.6, -56);
+    vaporSunMesh.position.set(0, -0.35, -58);
     vaporSunMesh.visible = false;
     vaporSunMesh.frustumCulled = false;
     vaporSunMesh.renderOrder = -15;
@@ -3643,6 +3678,7 @@ export class Ship3DScene {
     const shakeX = this.currentShakeX;
     const shakeY = this.currentShakeY;
     const shakeRoll = this.currentShakeRoll;
+    const { camZ, baseFov, shipScale3D } = this.getPortraitFraming(safeW, safeH);
 
     const bulletArc =
       this.bulletTimeTimer > 0 && !reduceMotion
@@ -3650,11 +3686,11 @@ export class Ship3DScene {
         : 0;
     const lungeZ = this.collectLunge * 0.14 + this.cameraSpringPos * 0.32;
 
-    st.camera.position.set(this.shipX * 0.16 + shakeX + bulletArc, 0.65 + shakeY, 6.2 - lungeZ);
+    st.camera.position.set(this.shipX * 0.16 + shakeX + bulletArc, 0.65 + shakeY, camZ - lungeZ);
     st.camera.lookAt(this.shipX * 0.12, -0.14, -5.0);
     st.camera.rotation.z += shakeRoll;
 
-    const targetFov = 52 + this.warpSurge * 13 + this.collectLunge * 2.2 + Math.max(0, this.cameraSpringPos) * 3.5;
+    const targetFov = baseFov + this.warpSurge * 13 + this.collectLunge * 2.2 + Math.max(0, this.cameraSpringPos) * 3.5;
     if (Math.abs(st.camera.fov - targetFov) > 0.05) {
       st.camera.fov = targetFov;
       st.camera.updateProjectionMatrix();
@@ -3744,6 +3780,7 @@ export class Ship3DScene {
       SHIP_WORLD_Z - this.warpSurge * 0.28 - this.collectLunge * 0.14 + rattleZ
     );
     st.shipGroup.rotation.set(this.pitchAngle * 0.85, this.yawAngle, -this.rollAngle);
+    st.shipGroup.scale.setScalar(shipScale3D);
     st.shipGroup.updateMatrixWorld(true);
 
     // Ghost wireframe echo during glitch/broken/ghost semantic words
@@ -3755,6 +3792,7 @@ export class Ship3DScene {
         SHIP_WORLD_Z + 0.45
       );
       st.shipGhostGroup.rotation.copy(st.shipGroup.rotation);
+      st.shipGhostGroup.scale.setScalar(shipScale3D);
       st.shipGhostWireMat.opacity = this.glitchPulse * 0.7;
     } else {
       st.shipGhostGroup.visible = false;
@@ -3777,7 +3815,7 @@ export class Ship3DScene {
     st.outerPlumeMat.uniforms.uIntensity.value = Math.min(1.3, 0.52 + this.thrustPulse * 0.42 + this.warpSurge * 0.42);
     st.outerPlumeMat.uniforms.uTime.value = timeSeconds;
 
-    // Wingtip Additive Ribbon Contrails (bounded strictly ahead of camera near plane)
+    // Wingtip Additive Ribbon Contrails (slimmed & gently faded, bounded strictly ahead of camera near plane)
     const maxTrailZ = st.camera.position.z - 1.15;
     const trailAdvectZ = Math.min(0.11, (reduceMotion ? 0.03 : warpSpeed * 2.2) * dt);
     this.tmpVecA.set(-2.12, -0.02, 1.2).applyMatrix4(st.shipGroup.matrixWorld);
@@ -3823,19 +3861,30 @@ export class Ship3DScene {
       st.stbdTrailHistory[2] = this.tmpVecB.z;
     }
 
-    const trailBright = isOverlayMode ? 0.55 : 0.88;
+    const trailBright = isVapor
+      ? isOverlayMode
+        ? 0.34
+        : 0.50
+      : isOverlayMode
+      ? 0.48
+      : 0.72;
     const isRainbow = this.rainbowTimer > 0;
     const hasSplitFade = this.contentInsetLeft > 2 && width > 1;
     const splitFadeStart = Math.max(0, this.contentInsetLeft - 140);
     const splitFadeSpan = Math.max(140, this.contentInsetLeft - splitFadeStart + 40);
     for (let s = 0; s < TRAIL_SEGMENTS; s++) {
       const tNorm = 1 - s / (TRAIL_SEGMENTS - 1);
-      const halfW = (0.042 + Math.min(0.04, Math.abs(this.shipVx) * 0.03)) * tNorm * (1 + this.warpSurge * 0.45);
+      const halfW =
+        (0.024 + Math.min(0.022, Math.abs(this.shipVx) * 0.016)) *
+        tNorm *
+        shipScale3D *
+        (1 + this.warpSurge * 0.35);
       const ho = s * 3;
       const vo = s * 6;
+      const taperFade = tNorm * tNorm * Math.sqrt(tNorm);
 
       const portNearFade = Math.max(0, Math.min(1, (maxTrailZ - st.portTrailHistory[ho + 2]) / 1.1));
-      let portFade = tNorm * tNorm * trailBright * portNearFade;
+      let portFade = taperFade * trailBright * portNearFade;
       if (hasSplitFade) {
         this.tmpVecC
           .set(st.portTrailHistory[ho], st.portTrailHistory[ho + 1], st.portTrailHistory[ho + 2])
@@ -3874,7 +3923,7 @@ export class Ship3DScene {
       st.portTrailColors[vo + 5] = pb;
 
       const stbdNearFade = Math.max(0, Math.min(1, (maxTrailZ - st.stbdTrailHistory[ho + 2]) / 1.1));
-      let stbdFade = tNorm * tNorm * trailBright * stbdNearFade;
+      let stbdFade = taperFade * trailBright * stbdNearFade;
       if (hasSplitFade) {
         this.tmpVecC
           .set(st.stbdTrailHistory[ho], st.stbdTrailHistory[ho + 1], st.stbdTrailHistory[ho + 2])
@@ -3928,8 +3977,8 @@ export class Ship3DScene {
       gp.screenX = (this.tmpVecC.x * 0.5 + 0.5) * width;
       gp.screenY = (-this.tmpVecC.y * 0.5 + 0.5) * height;
       gp.scale = Math.max(
-        0.55,
-        Math.min(1.6, 7.2 / Math.max(1.5, Math.abs(st.camera.position.z - gp.worldZ)))
+        0.66,
+        Math.min(1.72, 8.2 / Math.max(1.5, Math.abs(st.camera.position.z - gp.worldZ)))
       );
     }
 
@@ -4091,7 +4140,7 @@ export class Ship3DScene {
       st.lightningLine.visible = false;
     }
 
-    // Map Asteroid Corridor into 3D World Space
+    // Map Asteroid Corridor into 3D World Space (35% lighter ambient asteroid clutter in Vaporwave)
     for (let a = 0; a < ASTEROID_COUNT; a++) {
       const idx = a * ASTEROID_STRIDE;
       const azNorm = this.asteroids[idx + 2];
@@ -4100,6 +4149,7 @@ export class Ship3DScene {
       const worldY = -0.25 + this.asteroids[idx + 1] * 3.4;
       const sc = this.asteroids[idx + 6] * 3.2;
       const mesh = st.asteroidMeshes[a];
+      mesh.visible = isVapor ? a < VAPORWAVE_ACTIVE_ASTEROIDS || this.asteroidRevealWordKey[a] >= 0 : true;
       mesh.position.set(worldX, worldY, worldZ);
       mesh.rotation.set(this.asteroids[idx + 3], this.asteroids[idx + 4], this.asteroids[idx + 3] * 0.5);
       mesh.scale.set(sc * this.asteroids[idx + 8], sc, sc);
@@ -4219,7 +4269,7 @@ export class Ship3DScene {
       st.vaporSkyMat.uniforms.uBass.value = audio.bassEnergy;
       st.vaporSunMat.uniforms.uTime.value = timeSeconds;
       st.vaporSunMat.uniforms.uBass.value = audio.bassEnergy;
-      st.vaporSunMat.uniforms.uOpacity.value = 0.74;
+      st.vaporSunMat.uniforms.uOpacity.value = 0.50;
       const sunPulse = reduceMotion ? 1.0 : 1.0 + audio.bassEnergy * 0.06;
       st.vaporSunMesh.scale.set(sunPulse, sunPulse, 1);
       st.vaporMtnWireMat.color.setHex(0xff2a9d);
@@ -4265,6 +4315,9 @@ export class Ship3DScene {
     ctx.save();
     for (let k = 0; k < ASTEROID_COUNT; k++) {
       const a = this.astOrder[k];
+      if (varIdx === 3 && a >= VAPORWAVE_ACTIVE_ASTEROIDS && this.asteroidRevealWordKey[a] < 0) {
+        continue;
+      }
       const idx = a * ASTEROID_STRIDE;
       const az = this.asteroids[idx + 2];
       if (az < minZ || az >= maxZ) continue;
@@ -4435,6 +4488,11 @@ export class Ship3DScene {
     beatCameraThump = true,
     motionIntensityScale = 1.0
   ): void {
+    const safeW = Math.max(1, Math.floor(Number.isFinite(width) ? width : this.width));
+    const safeH = Math.max(1, Math.floor(Number.isFinite(height) ? height : this.height));
+    if (safeW !== this.width || safeH !== this.height) {
+      this.resize(safeW, safeH, this.dpr);
+    }
     this.contentInsetLeft = Number.isFinite(contentInsetLeft) ? Math.max(0, contentInsetLeft) : 0;
     this.currentBeatCameraThump = beatCameraThump;
     this.currentMotionScale = Number.isFinite(motionIntensityScale) ? Math.max(0.3, Math.min(1.6, motionIntensityScale)) : 1.0;
@@ -4673,7 +4731,7 @@ export class Ship3DScene {
         prevT >= 0 && lyricT > prevT && lyricT - prevT < 1.5 ? prevT : lyricT - 0.04;
       let triggeredInFrame = 0;
       let lastProjStart = -1;
-      let lastProjZ = 0;
+      let lastProjZ = 999;
       let fastAltIdx = 0;
       this.asteroidRevealSeen.fill(0);
 
@@ -4708,7 +4766,6 @@ export class Ship3DScene {
         }
 
         if (this.gateProjectionCount < GATE_POOL) {
-          const isTightCluster = lastProjStart >= 0 && w.startSeconds - lastProjStart < 0.22;
           const isConsumed = dtToWord <= 0;
           const mergeFlash = this.getWordMergeFlash(w.key);
           // Once consumed at nose impact, drop cleanly as soon as splash fades out (never drift past ship tail!)
@@ -4716,11 +4773,15 @@ export class Ship3DScene {
             continue;
           }
 
-          if (isTightCluster) {
-            wordZ = Math.min(isConsumed ? SHIP_NOSE_Z : wordZ, lastProjZ - 4.5);
-            fastAltIdx++;
+          const isTightBurst = lastProjStart >= 0 && w.startSeconds - lastProjStart < 0.48;
+          if (!isConsumed) {
+            wordZ = Math.min(SHIP_NOSE_Z - 0.02, wordZ);
+            if (lastProjStart >= 0 && wordZ > lastProjZ - 5.2) {
+              wordZ = lastProjZ - 5.2;
+            }
+            fastAltIdx = isTightBurst ? fastAltIdx + 1 : 0;
           } else {
-            wordZ = isConsumed ? SHIP_NOSE_Z : Math.min(SHIP_NOSE_Z - 0.02, wordZ);
+            wordZ = isTightBurst ? Math.min(SHIP_NOSE_Z, lastProjZ - 5.2) : SHIP_NOSE_Z;
             fastAltIdx = 0;
           }
           lastProjStart = w.startSeconds;
@@ -4728,7 +4789,7 @@ export class Ship3DScene {
 
           const gp = this.gateProjections[this.gateProjectionCount++];
           const anchor = this.getFlightPosition(w.startSeconds, this.tmpFlightPos);
-          const fastXOff = isTightCluster && !isConsumed ? ((fastAltIdx & 1) === 0 ? 1 : -1) * 0.28 : 0;
+          const fastXOff = isTightBurst ? ((fastAltIdx & 1) === 0 ? 1 : -1) * 0.40 : 0;
 
           // Signature Asteroid-Reveal Mechanic: bind an asteroid strictly between ship & word
           // (wordZ < astWZ < SHIP_NOSE_Z), then lock-on and blast it at ~0.55s before impact (dtToWord in [0.30, 0.62])!
@@ -4796,7 +4857,7 @@ export class Ship3DScene {
           const invZ = 1.0 / Math.max(0.4, 6.2 - gp.worldZ);
           gp.screenX = cx + (gp.worldX - this.shipX * 0.12) * fallbackFocal * invZ;
           gp.screenY = cy - (gp.worldY + 0.14) * fallbackFocal * invZ;
-          gp.scale = Math.max(0.55, Math.min(1.6, 7.2 * invZ));
+          gp.scale = Math.max(0.66, Math.min(1.72, 8.2 * invZ));
         }
       }
 
@@ -5053,18 +5114,18 @@ export class Ship3DScene {
         ctx.fillRect(0, 0, width, height);
 
         const gridHorizonY = height * 0.6;
-        const sunR = Math.min(stageSpan, height) * (0.23 + audio.bassEnergy * 0.015);
-        const sunCy = gridHorizonY - sunR * 0.12;
+        const sunR = Math.min(stageSpan, height) * (0.19 + audio.bassEnergy * 0.012);
+        const sunCy = gridHorizonY - sunR * 0.04;
 
-        // Subtle atmospheric Outrun Neon Sun centered in focal area
+        // Softened atmospheric Outrun Neon Sun centered in focal area
         ctx.save();
         ctx.beginPath();
         ctx.arc(cx, sunCy, sunR, 0, Math.PI * 2);
         ctx.clip();
         const sunGrad = ctx.createLinearGradient(cx, sunCy - sunR, cx, sunCy + sunR);
-        sunGrad.addColorStop(0, 'rgba(255, 209, 102, 0.78)');
-        sunGrad.addColorStop(0.45, 'rgba(184, 41, 255, 0.76)');
-        sunGrad.addColorStop(1, 'rgba(255, 42, 133, 0.78)');
+        sunGrad.addColorStop(0, 'rgba(232, 180, 96, 0.52)');
+        sunGrad.addColorStop(0.45, 'rgba(162, 42, 224, 0.50)');
+        sunGrad.addColorStop(1, 'rgba(220, 42, 122, 0.52)');
         ctx.fillStyle = sunGrad;
         ctx.fillRect(cx - sunR, sunCy - sunR, sunR * 2, sunR * 2);
 
@@ -5075,6 +5136,14 @@ export class Ship3DScene {
           ctx.fillRect(cx - sunR, bandY, sunR * 2, bandH);
         }
         ctx.restore();
+
+        // Subtle atmospheric horizon mist softening the sun base
+        const mistGrad = ctx.createLinearGradient(0, gridHorizonY - sunR * 0.45, 0, gridHorizonY + 14);
+        mistGrad.addColorStop(0, 'rgba(58, 13, 71, 0)');
+        mistGrad.addColorStop(0.65, 'rgba(58, 13, 71, 0.46)');
+        mistGrad.addColorStop(1, 'rgba(18, 4, 36, 0.58)');
+        ctx.fillStyle = mistGrad;
+        ctx.fillRect(0, gridHorizonY - sunR * 0.45, width, sunR * 0.45 + 14);
 
         // Low-poly neon-wireframe synthwave mountain silhouettes flanking left & right
         ctx.fillStyle = 'rgba(18, 4, 38, 0.92)';
@@ -5387,9 +5456,13 @@ export class Ship3DScene {
     const swRattleY = swRattleEnv * Math.cos(timeSeconds * 114.0) * 2.2;
     const shipWorldZ = SHIP_WORLD_Z - this.warpSurge * 0.28 - this.collectLunge * 0.14;
     const shipInvZ = 1.0 / Math.max(0.5, 5.95 - shipWorldZ);
-    this.shipCenterX = cx + this.shipX * focal * shipInvZ + swRattleX;
+    const rawShipScreenX = cx + this.shipX * focal * shipInvZ + swRattleX;
+    this.shipCenterX =
+      width < height * 0.85
+        ? Math.max(cx - stageSpan * 0.32, Math.min(cx + stageSpan * 0.32, rawShipScreenX))
+        : rawShipScreenX;
     this.shipCenterY = cy - (this.shipY - 0.24) * focal * shipInvZ + swRattleY;
-    this.shipScale = Math.min(stageSpan, height) * 0.13;
+    this.shipScale = Math.min(stageSpan, height) * (width < height * 0.85 ? 0.115 : 0.13);
 
     this.cosR = Math.cos(this.rollAngle);
     this.sinR = Math.sin(this.rollAngle);

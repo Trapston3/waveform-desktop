@@ -250,7 +250,7 @@ async function runElectronScreenshotHarness() {
   ipcMain.handle('ui:setTrayBehavior', () => {});
   const idleUpdaterState = {
     status: 'idle',
-    currentVersion: '1.3.5',
+    currentVersion: '1.3.6',
     latestVersion: null,
     releaseName: null,
     releaseNotes: null,
@@ -1074,7 +1074,7 @@ async function runElectronScreenshotHarness() {
     positionMs: 20100,
     nowPlayingLyricsMode: 'visualizer',
     styleId: 'SolariSplitFlap',
-    variationByStyle: { SolariSplitFlap: 'classic-board' },
+    variationByStyle: { SolariSplitFlap: 'departure-matte' },
     nowPlayingLayout: 'split',
     hideAlbumCover: false,
     textAlign: 'center',
@@ -1102,7 +1102,7 @@ async function runElectronScreenshotHarness() {
     positionMs: 23400,
     nowPlayingLyricsMode: 'visualizer',
     styleId: 'StudioDawTimeline',
-    variationByStyle: { StudioDawTimeline: 'ableton-session' },
+    variationByStyle: { StudioDawTimeline: 'ableton-dark' },
     nowPlayingLayout: 'split',
     hideAlbumCover: false,
     textAlign: 'center',

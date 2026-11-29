@@ -31,6 +31,7 @@ export interface ClipExportModalProps {
   getStageCanvases: () => StageCanvasSources;
   registerSyncCompositeHook?: (cb: (() => void) | null) => void;
   getContentInsetLeft?: () => number;
+  setCaptureViewport?: (spec: { width: number; height: number; contentInsetLeft: number } | null) => void;
   getAudioStream?: () => MediaStream | null;
   currentTimeSec: number;
   durationSec: number;
@@ -65,6 +66,7 @@ export const ClipExportModal: React.FC<ClipExportModalProps> = ({
   getStageCanvases,
   registerSyncCompositeHook,
   getContentInsetLeft,
+  setCaptureViewport,
   getAudioStream,
   currentTimeSec,
   durationSec,
@@ -174,6 +176,7 @@ export const ClipExportModal: React.FC<ClipExportModalProps> = ({
       audioStream: getAudioStream ? getAudioStream() : null,
       registerSyncCompositeHook,
       getContentInsetLeft,
+      setCaptureViewport,
       trackTitle,
       trackArtist,
       fps: 60,

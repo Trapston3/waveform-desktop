@@ -48,6 +48,10 @@ const {
   Ship3DScene,
   Maps3DScene,
   resolveMapEnvironment,
+  computeUnifiedLookaheadTurn,
+  buildHighwayGantryDescriptor,
+  packFlapWordsWholeBoundary,
+  resolveDawClipLane,
   ArcaneSketchOverlay,
   resolveWordIcon,
   drawWordIcon,
@@ -2119,18 +2123,24 @@ describe('LyricVisualizer Rendering & 12 Consolidated Visual Styles', () => {
     canvas.ctx2d.ops.length = 0;
     assert.equal(renderer.renderFrame(1160), true, 'StudioDawTimeline with albumArtColorMatch must render');
 
-    // 4. Creator Studio crop rects, 9:16 uncut portrait composite layout & preset round-trip
+    // 4. Creator Studio crop rects, 9:16 full-bleed portrait composite layout (cover default + contain opt-in) & preset round-trip
     const crop9x16 = computeClipCropRect(1920, 1080, '9:16');
     assert.equal(crop9x16.outW, 720);
     assert.equal(crop9x16.outH, 1280);
     const crop16x9 = computeClipCropRect(1920, 1080, '16:9');
     assert.equal(crop16x9.outW, 1280);
     assert.equal(crop16x9.outH, 720);
-    const layout9x16Split = computeClipCompositeLayout(1920, 1080, '9:16', 480);
-    assert.equal(layout9x16Split.contentSrc.sx, 480);
-    assert.equal(layout9x16Split.contentSrc.sw, 1440);
-    assert.equal(layout9x16Split.contentDest.dw, 720);
-    assert.ok(layout9x16Split.contentDest.dh === 540 && layout9x16Split.contentDest.dy === 370);
+    const layout9x16SplitCover = computeClipCompositeLayout(1920, 1080, '9:16', 480);
+    assert.equal(layout9x16SplitCover.contentSrc.sx, 896.25);
+    assert.equal(layout9x16SplitCover.contentSrc.sw, 607.5);
+    assert.equal(layout9x16SplitCover.contentDest.dw, 720);
+    assert.equal(layout9x16SplitCover.contentDest.dh, 1280);
+    assert.equal(layout9x16SplitCover.contentDest.dy, 0);
+    const layout9x16SplitContain = computeClipCompositeLayout(1920, 1080, '9:16', 480, 'contain');
+    assert.equal(layout9x16SplitContain.contentSrc.sx, 480);
+    assert.equal(layout9x16SplitContain.contentSrc.sw, 1440);
+    assert.equal(layout9x16SplitContain.contentDest.dw, 720);
+    assert.ok(layout9x16SplitContain.contentDest.dh === 540 && layout9x16SplitContain.contentDest.dy === 370);
 
     const presetStr = exportStylePresetJson({
       ...DEFAULT_LYRIC_VISUALIZER_CONFIG,
@@ -2397,6 +2407,206 @@ describe('LyricVisualizer Rendering & 12 Consolidated Visual Styles', () => {
     assert.ok(shipSceneSrc.includes('UNPACK_FLIP_Y_WEBGL'), 'Ship3DScene must reset UNPACK_FLIP_Y_WEBGL before Three.js init/dispose');
     assert.ok(shipSceneSrc.includes('shipWireAccentMat'), 'Ship3DScene Vaporwave must use dual-tone wireframe accent material');
     assert.ok(shipSceneSrc.includes('uDualTone'), 'Ship3DScene horizon grid shader must support Vaporwave dual-tone grid');
+
+    // 5. v1.3.6 Maps3D animated Auto transition, dynamic gantries, unified turn sync & 9:16 portrait HUD
+    {
+    const mapsScene = new Maps3DScene();
+    const mockMapCanvas = createMockCanvas();
+    const cityTrack = { id: 'city-1', title: 'Neon Boulevard', artist: 'Night Runner', album: 'City Lights', durationMs: 210000, bpm: 118 };
+    const countryTrack = { id: 'country-1', title: 'Golden Valley', artist: 'Meadow Folk', album: 'Open Hills', durationMs: 210000, bpm: 84 };
+    const cityLyrics = parseLrc('[00:01.00] neon skyline tower avenue\n[00:05.00] traffic lights across the bridge');
+    const countryLyrics = parseLrc('[00:01.00] green valley hills river meadow\n[00:05.00] golden wheat fields open sky');
+
+    const envInit = mapsScene.render(
+      mockMapCanvas.ctx2d,
+      1280,
+      720,
+      0,
+      1280,
+      1.0,
+      0.016,
+      { rmsLevel: 0.4, bassEnergy: 0.3, midEnergy: 0.3, trebleEnergy: 0.2, beatDetected: false, isDownbeat: false, estimatedBpm: 118 },
+      SAMPLE_PALETTE,
+      cityTrack,
+      cityLyrics,
+      'auto',
+      'auto',
+      false,
+      false
+    );
+    assert.equal(envInit.biome, 'cityscape');
+    assert.equal(mapsScene.getTransitionState().active, false, 'Initial track snap completes immediately');
+
+    // Switch to countryside track and verify smooth ~1.1s transition interpolation
+    mapsScene.render(
+      mockMapCanvas.ctx2d,
+      1280,
+      720,
+      0,
+      1280,
+      1.2,
+      0.05,
+      { rmsLevel: 0.4, bassEnergy: 0.3, midEnergy: 0.3, trebleEnergy: 0.2, beatDetected: false, isDownbeat: false, estimatedBpm: 84 },
+      SAMPLE_PALETTE,
+      countryTrack,
+      countryLyrics,
+      'auto',
+      'auto',
+      false,
+      false
+    );
+    let midTrans = mapsScene.getTransitionState();
+    for (let step = 0; step < 8; step++) {
+      mapsScene.render(
+        mockMapCanvas.ctx2d,
+        1280,
+        720,
+        0,
+        1280,
+        1.25 + step * 0.05,
+        0.05,
+        { rmsLevel: 0.4, bassEnergy: 0.3, midEnergy: 0.3, trebleEnergy: 0.2, beatDetected: false, isDownbeat: false, estimatedBpm: 84 },
+        SAMPLE_PALETTE,
+        countryTrack,
+        countryLyrics,
+        'auto',
+        'auto',
+        false,
+        false
+      );
+    }
+    midTrans = mapsScene.getTransitionState();
+    assert.equal(midTrans.active, true, 'Auto transition stays active during ~1.1s window');
+    assert.ok(midTrans.progress > 0 && midTrans.progress < 1, 'Transition progress interpolates strictly inside (0, 1)');
+    assert.ok(
+      midTrans.currentCameraDistance < 13.8 && midTrans.currentCameraDistance > 9.2,
+      'Camera distance lerps smoothly between cityscape and countryside specs'
+    );
+    for (let step = 0; step < 20; step++) {
+      mapsScene.render(
+        mockMapCanvas.ctx2d,
+        720,
+        1280,
+        0,
+        720,
+        1.7 + step * 0.05,
+        0.05,
+        { rmsLevel: 0.4, bassEnergy: 0.3, midEnergy: 0.3, trebleEnergy: 0.2, beatDetected: false, isDownbeat: false, estimatedBpm: 84 },
+        SAMPLE_PALETTE,
+        countryTrack,
+        countryLyrics,
+        'auto',
+        'auto',
+        false,
+        false
+      );
+    }
+    const endTrans = mapsScene.getTransitionState();
+    assert.equal(endTrans.active, false);
+    assert.equal(endTrans.progress, 1);
+
+    // Dynamic Highway Gantries (song/lyric/BPM driven, zero BAYSHORE)
+    const gFar = buildHighwayGantryDescriptor(0, 52, cityTrack, cityLyrics, 124, 'straight');
+    const gMid = buildHighwayGantryDescriptor(1, 30, cityTrack, cityLyrics, 124, 'right');
+    const gExit = buildHighwayGantryDescriptor(2, 8, cityTrack, cityLyrics, 124, 'left');
+    assert.equal(gFar.distanceLabel, '0.4 MI');
+    assert.equal(gMid.distanceLabel, '0.2 MI');
+    assert.equal(gMid.arrowGlyph, '↗');
+    assert.equal(gExit.distanceLabel, 'EXIT NOW');
+    assert.equal(gExit.arrowGlyph, '↖');
+    assert.ok(!gFar.destination.includes('BAYSHORE') && !gMid.destination.includes('BAYSHORE') && !gExit.destination.includes('BAYSHORE'));
+    assert.ok(gFar.header.includes('NORTH'));
+    assert.ok(gMid.header.includes('124 BPM'));
+
+    // Unified Navigation-Map HUD portrait framing & musical instrumental pill
+    const navCanvas = createMockCanvas();
+    const navRenderer = new LyricStageRenderer({ canvas: navCanvas });
+    navRenderer.resize(720, 1280, 1);
+    navRenderer.setTrackMetadata(countryTrack);
+    navRenderer.setLyrics(countryLyrics);
+    navRenderer.setStyle('IosTextingMotion');
+    navRenderer.setVariation('navigation-map');
+    navRenderer.setContentInsetLeft(0);
+    navRenderer.setSyncState({ timeSeconds: 0.4, activeLineIndex: -1, activeWordIndex: -1, wordProgress: 0, isInstrumentalGap: true, gapProgress: 0.4 });
+    navCanvas.ctx2d.ops.length = 0;
+    assert.equal(navRenderer.renderFrame(2000), true, 'Navigation Map renders cleanly in 9:16 portrait');
+    const navTexts = navCanvas.ctx2d.ops.filter((op) => Array.isArray(op) && op[0] === 'fillText').map((op) => String(op[1]));
+    assert.ok(navTexts.some((t) => t.includes('Instrumental')), 'Instrumental break shows ♪ Instrumental pill instead of Following street text');
+    assert.ok(!navTexts.some((t) => t.startsWith('Following ')), 'Must never display awkward Following <Street> during instrumental break');
+    navRenderer.dispose();
+
+    // 6. v1.3.6 Ship3D 9:16 portrait lateral clamp & non-overlapping word pills without ctx.roundRect
+    const portraitShip = new Ship3DScene(null);
+    portraitShip.resize(720, 1280, 1);
+    let maxPortraitX = 0;
+    for (let t = 0; t <= 12; t += 0.25) {
+      const pos = portraitShip.getFlightPosition(t);
+      if (Math.abs(pos.x) > maxPortraitX) maxPortraitX = Math.abs(pos.x);
+    }
+    assert.ok(maxPortraitX < 2.2, `9:16 portrait ship weave must stay compactly framed (got maxX=${maxPortraitX.toFixed(2)})`);
+    const burstLyrics = parseLrc('[00:01.00] <00:01.00>fast <00:01.14>burst <00:01.28>lyrics <00:01.42>never <00:01.56>collide <00:01.70>now');
+    portraitShip.syncLyricsState(burstLyrics, 1.02, 0, 0, false, true);
+    portraitShip.render(
+      mockMapCanvas.ctx2d,
+      720,
+      1280,
+      1.02,
+      0.016,
+      { rmsLevel: 0.6, bassEnergy: 0.5, midEnergy: 0.5, trebleEnergy: 0.4, beatDetected: true, isDownbeat: true, estimatedBpm: 185 },
+      SAMPLE_PALETTE,
+      false,
+      false,
+      'vaporwave',
+      0.95,
+      360,
+      false,
+      0
+    );
+    const unconsumedZs = [];
+    for (let g = 0; g < portraitShip.getProjectedWordGateCount(); g++) {
+      const gp = portraitShip.getProjectedWordGate(g);
+      if (!gp.consumed) unconsumedZs.push(gp.worldZ);
+    }
+    for (let i = 1; i < unconsumedZs.length; i++) {
+      assert.ok(
+        unconsumedZs[i - 1] - unconsumedZs[i] >= 5.0,
+        `Consecutive unconsumed 3D words must keep >= 5.0 Z gap in bursts (got ${(unconsumedZs[i - 1] - unconsumedZs[i]).toFixed(2)})`
+      );
+    }
+
+    // 7. SolariSplitFlap strict whole-word boundary wrapping & StudioDawTimeline lead-vocal Track 1 routing
+    const longWords = ['WE', 'ARE', 'DANCING', 'UNDERNEATH', 'THE', 'NEON', 'SKYLINE', 'TONIGHT'].map((w) => ({
+      chars: [...w],
+      iconId: null,
+    }));
+    const solariSlices = packFlapWordsWholeBoundary(longWords, 20, false);
+    assert.ok(solariSlices.length >= 2, 'Long lyric wraps into multiple whole-word slices');
+    for (const s of solariSlices) {
+      assert.ok(s.charLen <= 20, 'Each Solari slice must fit cleanly inside visibleCols');
+      assert.ok(s.endWord > s.startWord, 'Slice advances at least one whole word');
+    }
+
+    assert.equal(resolveDawClipLane(false, 4, false), 0, 'Main lead lyrics route consistently to LEAD VOX (lane 0)');
+    assert.equal(resolveDawClipLane(true, 3, false), 1, 'Multi-word parenthetical backing routes to HARMONY (lane 1)');
+    assert.equal(resolveDawClipLane(true, 1, false), 2, 'Short parenthetical tag routes to AD-LIB (lane 2)');
+    assert.equal(resolveDawClipLane(true, 4, true), 2, 'Bracketed cue routes to AD-LIB (lane 2)');
+
+    const dawCanvas = createMockCanvas();
+    const dawRenderer = new LyricStageRenderer({ canvas: dawCanvas });
+    dawRenderer.resize(1280, 720, 1);
+    dawRenderer.setLyrics(parseLrc('[00:01.00] First lead line here\n[00:03.00] Second lead line here\n[00:05.00] Third (oh yeah right now) [echo]'));
+    dawRenderer.setStyle('StudioDawTimeline');
+    dawRenderer.setVariation('ableton-dark');
+    dawRenderer.setSyncState({ timeSeconds: 1.5, activeLineIndex: 0, activeWordIndex: 1, wordProgress: 0.5, isInstrumentalGap: false });
+    assert.equal(dawRenderer.renderFrame(2100), true);
+    const dawSrc = readFileSync(path.join(rootDir, 'src/lyricVisualizer/rendering/styles/studioDawTimeline.ts'), 'utf8');
+    assert.ok(dawSrc.includes('#0B0F17'), 'StudioDawTimeline active illuminated clip fill must use crisp dark #0B0F17 ink');
+    dawRenderer.dispose();
+
+    const iosSrc = readFileSync(path.join(rootDir, 'src/lyricVisualizer/rendering/styles/iosTextingMotion.ts'), 'utf8');
+    assert.ok(iosSrc.includes('tapbackClearance'), 'IosTextingMotion must reserve safe top clearance for tapback badges');
+    assert.ok(iosSrc.includes('Math.min(4.5,'), 'IosTextingMotion entry tilt must stay gentle (<= 4.5 deg)');
+    }
 
     renderer.dispose();
   });

@@ -47,6 +47,21 @@ interface DawWordClip {
   readonly iconId: WordIconId | null;
 }
 
+/**
+ * Routes lyric segments consistently: main lead vocal lines stay on Track 1 (LEAD VOX),
+ * multi-word parenthetical backing phrases route to Track 2 (HARMONY), and
+ * bracketed cues or short <=2-word parenthetical tags route to Track 3 (AD-LIB).
+ */
+export function resolveDawClipLane(
+  isParentheticalGroup: boolean,
+  groupWordCount: number,
+  isBracket: boolean
+): 0 | 1 | 2 {
+  if (!isParentheticalGroup) return 0;
+  if (isBracket || groupWordCount <= 2) return 2;
+  return 1;
+}
+
 export class StudioDawTimelineStyle implements ILyricVisualStyle {
   readonly id = 'StudioDawTimeline' as const;
   readonly name = 'Studio DAW Timeline';
@@ -108,16 +123,12 @@ export class StudioDawTimelineStyle implements ILyricVisualStyle {
     this.cachedScriptMode = scriptMode;
     this.clips = [];
 
-    let vocalLineCounter = 0;
     for (let i = 0; i < lyrics.lines.length; i++) {
       const line = lyrics.lines[i];
       if (isBlankOrInstrumentalLineText(line.text)) continue;
 
       const resolved = resolveDisplayLine(line, scriptMode, this.id);
       const trimmed = resolved.primaryText.trim();
-      const isAdLib = trimmed.startsWith('(') || trimmed.startsWith('[');
-      const laneIndex = isAdLib ? 2 : vocalLineCounter % 2 === 0 ? 0 : 1;
-      vocalLineCounter += 1;
 
       const sourceWords =
         resolved.primaryWords && resolved.primaryWords.length > 0
@@ -133,6 +144,36 @@ export class StudioDawTimelineStyle implements ILyricVisualStyle {
                   line.startSeconds + ((line.endSeconds - line.startSeconds) * (wi + 1)) / Math.max(1, arr.length),
               }));
 
+      const wordLanes = new Int32Array(sourceWords.length);
+      let wIdx = 0;
+      while (wIdx < sourceWords.length) {
+        const curText = sourceWords[wIdx].text.trim();
+        const startsParen = curText.startsWith('(');
+        const startsBracket = curText.startsWith('[');
+        if (startsParen || startsBracket) {
+          const closeChar = startsBracket ? ']' : ')';
+          let endIdx = wIdx;
+          let count = 0;
+          while (endIdx < sourceWords.length) {
+            const wt = sourceWords[endIdx].text.trim();
+            if (wt) count++;
+            if (wt.endsWith(closeChar)) {
+              endIdx++;
+              break;
+            }
+            endIdx++;
+          }
+          const groupLane = resolveDawClipLane(true, Math.max(1, count), startsBracket);
+          for (let k = wIdx; k < endIdx; k++) {
+            wordLanes[k] = groupLane;
+          }
+          wIdx = endIdx;
+        } else {
+          wordLanes[wIdx] = resolveDawClipLane(false, 1, false);
+          wIdx++;
+        }
+      }
+
       for (let w = 0; w < sourceWords.length; w++) {
         const wd = sourceWords[w];
         const cleanText = wd.text.trim();
@@ -142,6 +183,7 @@ export class StudioDawTimelineStyle implements ILyricVisualStyle {
           startS + 0.06,
           Number.isFinite(wd.endSeconds) ? wd.endSeconds : line.endSeconds
         );
+        const laneIndex = wordLanes[w] as 0 | 1 | 2;
 
         // Deterministic gentle vertical pitch contour inside track lane
         const hash = ((cleanText.charCodeAt(0) * 31 + w * 17 + i * 7) & 0xff) / 255;
@@ -528,7 +570,7 @@ export class StudioDawTimelineStyle implements ILyricVisualStyle {
         drawRoundedRectPath(ctx, rawX, clipY, clipW, clipH, 7);
         ctx.clip();
         ctx.fillStyle = laneAccent;
-        ctx.globalAlpha = isActive ? 0.82 : 0.34;
+        ctx.globalAlpha = isActive ? 0.90 : 0.42;
         ctx.fillRect(rawX, clipY, clipW * progress, clipH);
 
         // Leading sweep highlight edge on active word
@@ -553,33 +595,71 @@ export class StudioDawTimelineStyle implements ILyricVisualStyle {
       ctx.stroke();
 
       // Word text + optional WordIcon badge inside MIDI block
+      // Illuminated active portion uses dark #0B0F17 ink for crisp WCAG contrast against accent fill
       const showIcon = wordIconsEnabled && clip.iconId !== null && clipW >= 36;
       const iconSize = Math.round(clipH * 0.44);
       const textPadLeft = showIcon ? iconSize + 12 : 8;
+      parseColorToRgbInto(laneAccent, this.tmpRgbA);
+      const laneLum =
+        0.2126 * this.tmpRgbA[0] + 0.7152 * this.tmpRgbA[1] + 0.0722 * this.tmpRgbA[2];
+      const sweptInkColor = laneLum >= 0.26 ? '#0B0F17' : '#ffffff';
+      const sweptW = clipW * progress;
 
-      ctx.save();
-      drawRoundedRectPath(ctx, rawX + 1, clipY + 1, clipW - 2, clipH - 2, 6);
-      ctx.clip();
+      if (sweptW > 1 && (isActive || isPassed)) {
+        ctx.save();
+        drawRoundedRectPath(ctx, rawX + 1, clipY + 1, clipW - 2, clipH - 2, 6);
+        ctx.clip();
+        ctx.beginPath();
+        ctx.rect(rawX, clipY, sweptW, clipH);
+        ctx.clip();
 
-      if (showIcon && clip.iconId) {
-        drawWordIcon(
-          ctx,
-          clip.iconId,
-          rawX + 6 + iconSize * 0.5,
-          clipY + clipH * 0.5,
-          iconSize,
-          isActive ? '#07090e' : '#f8fafc',
-          isActive ? 1.08 : 0.95
-        );
+        if (showIcon && clip.iconId) {
+          drawWordIcon(
+            ctx,
+            clip.iconId,
+            rawX + 6 + iconSize * 0.5,
+            clipY + clipH * 0.5,
+            iconSize,
+            sweptInkColor,
+            isActive ? 1.08 : 0.95
+          );
+        }
+        ctx.font = `${isActive ? 800 : 600} ${clipFontPx}px ${frame.fontFamily}`;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.globalAlpha = isActive ? 1 : 0.92;
+        ctx.fillStyle = sweptInkColor;
+        ctx.fillText(clip.text, rawX + textPadLeft, clipY + clipH * 0.5);
+        ctx.restore();
       }
 
-      ctx.font = `${isActive ? 800 : 600} ${clipFontPx}px ${frame.fontFamily}`;
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.globalAlpha = isActive ? 1 : isPassed ? 0.85 : 0.72;
-      ctx.fillStyle = isActive ? '#ffffff' : '#e2e8f0';
-      ctx.fillText(clip.text, rawX + textPadLeft, clipY + clipH * 0.5);
-      ctx.restore();
+      if (sweptW < clipW - 1) {
+        ctx.save();
+        drawRoundedRectPath(ctx, rawX + 1, clipY + 1, clipW - 2, clipH - 2, 6);
+        ctx.clip();
+        ctx.beginPath();
+        ctx.rect(rawX + sweptW, clipY, clipW - sweptW, clipH);
+        ctx.clip();
+
+        if (showIcon && clip.iconId) {
+          drawWordIcon(
+            ctx,
+            clip.iconId,
+            rawX + 6 + iconSize * 0.5,
+            clipY + clipH * 0.5,
+            iconSize,
+            '#f8fafc',
+            isActive ? 1.08 : 0.95
+          );
+        }
+        ctx.font = `${isActive ? 800 : 600} ${clipFontPx}px ${frame.fontFamily}`;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.globalAlpha = isActive ? 1 : 0.78;
+        ctx.fillStyle = isActive ? '#f8fafc' : '#e2e8f0';
+        ctx.fillText(clip.text, rawX + textPadLeft, clipY + clipH * 0.5);
+        ctx.restore();
+      }
 
       if (isActive && !frame.reduceMotion) {
         const magic = detectMagicWordEffect(clip.text);
@@ -608,25 +688,96 @@ export class StudioDawTimelineStyle implements ILyricVisualStyle {
       ctx.restore();
     }
 
-    // Instrumental break region badge on timeline
+    // Animated modulation waveforms + live progress sweep across DAW lanes during instrumental gaps
     if (frame.isInstrumentalGap) {
+      const gapProgress =
+        typeof frame.gapProgress === 'number' && Number.isFinite(frame.gapProgress)
+          ? clamp01(frame.gapProgress)
+          : 0;
+      const waveAmp =
+        (0.26 + (frame.audio?.rmsLevel ?? 0) * 0.5 + (frame.audio?.bassEnergy ?? 0) * 0.35) *
+        (laneH * 0.24);
+      const tAnim = frame.reduceMotion ? 0 : frame.timeSeconds * 3.4;
+
       ctx.save();
-      const pillW = Math.min(220, timelineW * 0.44);
+      ctx.beginPath();
+      ctx.rect(timelineX, lanesTopY, timelineW, lanesTotalH);
+      ctx.clip();
+      for (let ln = 0; ln < TRACK_LANE_COUNT; ln++) {
+        const laneCenter = lanesTopY + (ln + 0.5) * laneH;
+        const laneAcc = ln === 0 ? accentA : ln === 1 ? accentB : accentC;
+        const lanePhase = tAnim + ln * 1.45;
+        ctx.strokeStyle = laneAcc;
+        ctx.lineWidth = 1.4;
+        ctx.globalAlpha = 0.38;
+        ctx.beginPath();
+        const segs = 28;
+        for (let s = 0; s <= segs; s++) {
+          const sx = timelineX + (timelineW * s) / segs;
+          const env = Math.sin((s / segs) * Math.PI);
+          const sy =
+            laneCenter +
+            Math.sin(s * 0.68 - lanePhase) * waveAmp * env * (0.7 + (ln % 2) * 0.28);
+          if (s === 0) ctx.moveTo(sx, sy);
+          else ctx.lineTo(sx, sy);
+        }
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      ctx.save();
+      const pillW = Math.min(240, timelineW * 0.52);
       const pillH = 26;
-      const pillX = playheadX + 16;
+      const pillX = Math.min(timelineX + timelineW - pillW - 10, playheadX + 16);
       const pillY = lanesTopY + lanesTotalH * 0.5 - pillH * 0.5;
+
       drawRoundedRectPath(ctx, pillX, pillY, pillW, pillH, 13);
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.82)';
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.86)';
       ctx.fill();
+
+      const pillSweptW = pillW * gapProgress;
+      if (pillSweptW > 1) {
+        ctx.save();
+        drawRoundedRectPath(ctx, pillX, pillY, pillW, pillH, 13);
+        ctx.clip();
+        ctx.fillStyle = accentA;
+        ctx.globalAlpha = 0.88;
+        ctx.fillRect(pillX, pillY, pillSweptW, pillH);
+        ctx.restore();
+      }
+
+      drawRoundedRectPath(ctx, pillX, pillY, pillW, pillH, 13);
       ctx.strokeStyle = accentA;
       ctx.lineWidth = 1;
       ctx.stroke();
 
-      ctx.font = `600 10.5px ${DAW_MONO_STACK}`;
+      parseColorToRgbInto(accentA, this.tmpRgbA);
+      const pillLum =
+        0.2126 * this.tmpRgbA[0] + 0.7152 * this.tmpRgbA[1] + 0.0722 * this.tmpRgbA[2];
+      const pillDarkInk = pillLum >= 0.26 ? '#0B0F17' : '#ffffff';
+
+      ctx.font = `700 10.5px ${DAW_MONO_STACK}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillStyle = accentA;
-      ctx.fillText('♪ INSTRUMENTAL REGION', pillX + pillW * 0.5, pillY + pillH * 0.5);
+
+      if (pillSweptW > 1) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(pillX, pillY, pillSweptW, pillH);
+        ctx.clip();
+        ctx.fillStyle = pillDarkInk;
+        ctx.fillText('♪ INSTRUMENTAL REGION', pillX + pillW * 0.5, pillY + pillH * 0.5);
+        ctx.restore();
+      }
+      if (pillSweptW < pillW - 1) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(pillX + pillSweptW, pillY, pillW - pillSweptW, pillH);
+        ctx.clip();
+        ctx.fillStyle = accentA;
+        ctx.fillText('♪ INSTRUMENTAL REGION', pillX + pillW * 0.5, pillY + pillH * 0.5);
+        ctx.restore();
+      }
       ctx.restore();
     }
 

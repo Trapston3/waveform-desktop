@@ -5,6 +5,12 @@ import type { LyricsScriptMode, NowPlayingLayoutMode } from '../lyricVisualizer/
 import { normalizeNowPlayingLayout } from '../lyricVisualizer/core/models';
 import type { DiscordDisplayFormat } from '../services/DiscordRpcService';
 
+export interface DeviceAutoEqProfileBinding {
+  profileId: string;
+  name: string;
+  preampDb?: number;
+}
+
 export interface AppSettings {
   // Appearance & Theme (11 items)
   'appearance.themeMode': 'dark' | 'light' | 'system';
@@ -44,7 +50,7 @@ export interface AppSettings {
   'playback.muted': boolean;
   'playback.stopPlaybackOnSleep': boolean;
 
-  // Equalizer & DSP Calibration (10 items)
+  // Equalizer & DSP Calibration (12 items)
   'dsp.equalizerEnabled': boolean;
   'dsp.equalizerPreset': string;
   'dsp.equalizerBands': number[];
@@ -52,6 +58,10 @@ export interface AppSettings {
   'dsp.trebleGainDb': number;
   'dsp.autoEqEnabled': boolean;
   'dsp.autoEqSelectedProfile': string | null;
+  'dsp.autoSwitchAutoEq': boolean;
+  'dsp.deviceAutoEqProfiles': Record<string, DeviceAutoEqProfileBinding>;
+  autoSwitchAutoEq: boolean;
+  deviceAutoEqProfiles: Record<string, DeviceAutoEqProfileBinding>;
   'dsp.spatialAudioEnabled': boolean;
   'dsp.spatialWidthGain': number;
   'dsp.spatialCrossfeedDelayMs': number;
@@ -152,7 +162,7 @@ export const defaultAppSettings: AppSettings = {
   'playback.muted': false,
   'playback.stopPlaybackOnSleep': true,
 
-  // Equalizer & DSP Calibration (10 items)
+  // Equalizer & DSP Calibration (12 items)
   'dsp.equalizerEnabled': true,
   'dsp.equalizerPreset': 'Flat',
   'dsp.equalizerBands': [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
@@ -160,6 +170,10 @@ export const defaultAppSettings: AppSettings = {
   'dsp.trebleGainDb': 0.0,
   'dsp.autoEqEnabled': false,
   'dsp.autoEqSelectedProfile': null,
+  'dsp.autoSwitchAutoEq': true,
+  'dsp.deviceAutoEqProfiles': {},
+  autoSwitchAutoEq: true,
+  deviceAutoEqProfiles: {},
   'dsp.spatialAudioEnabled': true,
   'dsp.spatialWidthGain': 2.5,
   'dsp.spatialCrossfeedDelayMs': 15,
@@ -265,6 +279,16 @@ export function mergeSettings(current: AppSettings, delta: Partial<AppSettings>)
     updated['lyrics.alignment'] = updated.lyricsAlignment;
   } else if ('lyrics.alignment' in delta && !('lyricsAlignment' in delta)) {
     updated.lyricsAlignment = updated['lyrics.alignment'];
+  }
+  if ('autoSwitchAutoEq' in delta && !('dsp.autoSwitchAutoEq' in delta)) {
+    updated['dsp.autoSwitchAutoEq'] = Boolean(updated.autoSwitchAutoEq);
+  } else if ('dsp.autoSwitchAutoEq' in delta && !('autoSwitchAutoEq' in delta)) {
+    updated.autoSwitchAutoEq = Boolean(updated['dsp.autoSwitchAutoEq']);
+  }
+  if ('deviceAutoEqProfiles' in delta && !('dsp.deviceAutoEqProfiles' in delta)) {
+    updated['dsp.deviceAutoEqProfiles'] = { ...(updated.deviceAutoEqProfiles || {}) };
+  } else if ('dsp.deviceAutoEqProfiles' in delta && !('deviceAutoEqProfiles' in delta)) {
+    updated.deviceAutoEqProfiles = { ...(updated['dsp.deviceAutoEqProfiles'] || {}) };
   }
   return updated;
 }

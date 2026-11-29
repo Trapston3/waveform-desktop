@@ -80,6 +80,7 @@ import { fetchPublicPlaylistByUrl } from './playlistImporter.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+const isBenchMode = process.env.WAVEFORM_BENCH_MODE === '1' || process.argv.includes('--headless-bench');
 
 // Configure command-line switches before app is ready to permit immediate audio output
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
@@ -295,8 +296,16 @@ function createWindow(): BrowserWindow {
   });
 
   win.on('ready-to-show', () => {
-    win.show();
+    if (!isBenchMode) {
+      win.show();
+    }
   });
+
+  if (isBenchMode) {
+    win.webContents.once('did-finish-load', () => {
+      console.log(`[WAVEFORM_BENCH_READY] ${Date.now()}`);
+    });
+  }
 
   // Window maximized state events
   win.on('maximize', () => {
@@ -1508,7 +1517,7 @@ ipcMain.handle('get-artwork-pixels', async (_e, url: string) => {
   if (!url || typeof url !== 'string') return null;
   return decodeArtworkPixelsFromUrl(url);
 });
-const gotTheLock = app.requestSingleInstanceLock();
+const gotTheLock = isBenchMode ? true : app.requestSingleInstanceLock();
 if (!gotTheLock) {
   console.log('[WaveForm] Another WaveForm instance is already running; focusing existing window and exiting.');
   app.quit();
@@ -1521,9 +1530,13 @@ if (!gotTheLock) {
     registerLocalProtocol();
     configureMediaAndApiSession();
     void prewarmAutoEqDb(resolveDataAssetCandidatePaths('auto_eq.db'));
-    getSharedDiscordRpc().configure({ userDataDir: app.getPath('userData') });
+    if (!isBenchMode) {
+      getSharedDiscordRpc().configure({ userDataDir: app.getPath('userData') });
+    }
     mainWindow = createWindow();
-    tray = createTray();
+    if (!isBenchMode) {
+      tray = createTray();
+    }
     initAppUpdaterIpc({ ipcMain, app: app as any, shell, getMainWindow: () => mainWindow as any });
 
     ipcMain.handle('nativeCore:status', () => {
@@ -1597,10 +1610,19 @@ if (!gotTheLock) {
           if (!rawBytes || (rawBytes as Uint8Array).length === 0) {
             return { canceled: false, error: 'Empty clip buffer.' };
           }
+          const isMp4 = defaultName.toLowerCase().endsWith('.mp4');
           const result = await dialog.showSaveDialog({
             title: 'Save Lyric Clip',
             defaultPath: path.join(app.getPath('videos'), defaultName),
-            filters: [{ name: 'WebM Video', extensions: ['webm'] }],
+            filters: isMp4
+              ? [
+                  { name: 'MP4 Video', extensions: ['mp4'] },
+                  { name: 'WebM Video', extensions: ['webm'] },
+                ]
+              : [
+                  { name: 'WebM Video', extensions: ['webm'] },
+                  { name: 'MP4 Video', extensions: ['mp4'] },
+                ],
           });
           if (result.canceled || !result.filePath) {
             return { canceled: true };

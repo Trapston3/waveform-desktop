@@ -151,11 +151,73 @@ export function useAudioController() {
       } catch {}
       const initialAutoEqEnabled = Boolean(initialSettings['dsp.autoEqEnabled']);
       const initialAutoEqProfile = initialSettings['dsp.autoEqSelectedProfile'];
-      void usePlayerStore
-        .getState()
-        .loadAutoEqProfile(initialAutoEqEnabled && initialAutoEqProfile ? initialAutoEqProfile : '')
-        .catch(() => {});
+      const initialBindings = initialSettings['dsp.deviceAutoEqProfiles'];
+      const initialAutoSwitch = initialSettings['dsp.autoSwitchAutoEq'] !== false;
+
+      engine.startDeviceMonitoring?.();
+      if (initialAutoSwitch && initialBindings && Object.keys(initialBindings).length > 0) {
+        void (async () => {
+          try {
+            const devices = await engine.getOutputDevices?.();
+            const activeDev =
+              devices?.find((d) => d.deviceId === engine.currentOutputDeviceId) ||
+              devices?.[0] || {
+                deviceId: engine.currentOutputDeviceId,
+                label: engine.currentOutputDeviceLabel,
+              };
+            const res = await engine.applyAutoEqForDevice?.(
+              activeDev,
+              initialBindings,
+              initialAutoEqEnabled && initialAutoEqProfile ? initialAutoEqProfile : ''
+            );
+            usePlayerStore.setState({ activeAutoEqProfile: engine.autoEqProfile });
+            if (res?.reason === 'matched' && res.profileName) {
+              usePlayerStore
+                .getState()
+                .showStatusToast(`AutoEQ switched to ${res.profileName} for ${res.deviceLabel}`);
+            }
+          } catch {
+            // Non-fatal in headless test environments
+          }
+        })();
+      } else {
+        void usePlayerStore
+          .getState()
+          .loadAutoEqProfile(initialAutoEqEnabled && initialAutoEqProfile ? initialAutoEqProfile : '')
+          .catch(() => {});
+      }
     }
+
+    const unsubDeviceChange =
+      engine?.subscribeOutputDeviceChange?.((dev) => {
+        const latestSettings = useSettingsStore.getState().settings;
+        if (latestSettings['dsp.autoSwitchAutoEq'] === false) return;
+        const bindings = latestSettings['dsp.deviceAutoEqProfiles'];
+        const fallback =
+          latestSettings['dsp.autoEqEnabled'] && latestSettings['dsp.autoEqSelectedProfile']
+            ? latestSettings['dsp.autoEqSelectedProfile']
+            : '';
+        void engine
+          .applyAutoEqForDevice?.(dev, bindings, fallback)
+          .then((res) => {
+            usePlayerStore.setState({ activeAutoEqProfile: engine.autoEqProfile });
+            if (!res) return;
+            if (res.reason === 'matched' && res.profileName) {
+              usePlayerStore
+                .getState()
+                .showStatusToast(`AutoEQ switched to ${res.profileName} for ${res.deviceLabel}`);
+            } else if (res.reason === 'fallback' && res.profileName) {
+              usePlayerStore
+                .getState()
+                .showStatusToast(`AutoEQ reset to ${res.profileName} for ${res.deviceLabel}`);
+            } else {
+              usePlayerStore
+                .getState()
+                .showStatusToast(`AutoEQ bypassed for ${res.deviceLabel}`);
+            }
+          })
+          .catch(() => {});
+      }) ?? null;
 
     const unsubSettings = useSettingsStore.subscribe((state, prevState) => {
       if (!engine) return;
@@ -194,6 +256,8 @@ export function useAudioController() {
 
     return () => {
       if (unsubEnded) unsubEnded();
+      if (unsubDeviceChange) unsubDeviceChange();
+      engine?.stopDeviceMonitoring?.();
       unsubSettings();
     };
   }, []);

@@ -22,6 +22,7 @@ import { getPlatformBridge, hasPlatformBridge } from '../../platform/index';
 
 export type ClipAspectRatio = '9:16' | '16:9';
 export type ClipDurationSec = 10 | 15 | 30;
+export type ClipContainerPreference = 'auto' | 'mp4' | 'webm';
 
 export interface ClipCropRect {
   readonly sx: number;
@@ -42,6 +43,8 @@ export interface ClipExportResult {
   readonly blob: Blob;
   readonly objectUrl: string;
   readonly mimeType: string;
+  readonly extension: 'mp4' | 'webm';
+  readonly audioIncluded: boolean;
   readonly durationSec: number;
   readonly width: number;
   readonly height: number;
@@ -51,6 +54,8 @@ export interface LyricClipExporterOptions {
   readonly getStageCanvases: () => StageCanvasSources;
   readonly aspectRatio: ClipAspectRatio;
   readonly durationSec?: ClipDurationSec | number;
+  readonly includeAudio?: boolean;
+  readonly preferredContainer?: ClipContainerPreference;
   readonly audioStream?: MediaStream | null;
   readonly registerSyncCompositeHook?: (cb: (() => void) | null) => void;
   readonly getContentInsetLeft?: () => number;
@@ -443,22 +448,64 @@ export function parseStylePresetJson(rawJson: string): Partial<LyricVisualizerCo
   return out;
 }
 
-const MIME_TYPE_CANDIDATES = [
+const MP4_AUDIO_CANDIDATES = [
+  'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+  'video/mp4;codecs=avc1,mp4a.40.2',
+  'video/mp4',
+] as const;
+
+const MP4_VIDEO_CANDIDATES = [
+  'video/mp4;codecs=avc1.42E01E',
+  'video/mp4;codecs=avc1',
+  'video/mp4',
+] as const;
+
+const WEBM_AUDIO_CANDIDATES = [
   'video/webm;codecs=vp9,opus',
   'video/webm;codecs=vp8,opus',
   'video/webm',
 ] as const;
 
-function pickSupportedMimeType(): string {
-  if (typeof MediaRecorder === 'undefined') return 'video/webm';
-  if (typeof MediaRecorder.isTypeSupported !== 'function') return 'video/webm';
-  for (let i = 0; i < MIME_TYPE_CANDIDATES.length; i++) {
-    const candidate = MIME_TYPE_CANDIDATES[i];
-    if (MediaRecorder.isTypeSupported(candidate)) {
-      return candidate;
+const WEBM_VIDEO_CANDIDATES = [
+  'video/webm;codecs=vp9',
+  'video/webm;codecs=vp8',
+  'video/webm',
+] as const;
+
+export function resolveClipMimeType(
+  includeAudio: boolean,
+  preferredContainer: ClipContainerPreference = 'auto'
+): { mimeType: string; extension: 'mp4' | 'webm' } {
+  const isTypeSupported =
+    typeof MediaRecorder !== 'undefined' && typeof MediaRecorder.isTypeSupported === 'function'
+      ? (mime: string) => MediaRecorder.isTypeSupported(mime)
+      : null;
+
+  if (!isTypeSupported) {
+    return preferredContainer === 'mp4'
+      ? { mimeType: 'video/mp4', extension: 'mp4' }
+      : { mimeType: 'video/webm', extension: 'webm' };
+  }
+
+  const mp4List = includeAudio ? MP4_AUDIO_CANDIDATES : MP4_VIDEO_CANDIDATES;
+  const webmList = includeAudio ? WEBM_AUDIO_CANDIDATES : WEBM_VIDEO_CANDIDATES;
+  const ordered =
+    preferredContainer === 'mp4'
+      ? [...mp4List, ...webmList]
+      : preferredContainer === 'webm'
+      ? [...webmList, ...mp4List]
+      : [...mp4List, ...webmList];
+
+  for (let i = 0; i < ordered.length; i++) {
+    const candidate = ordered[i];
+    if (isTypeSupported(candidate)) {
+      return {
+        mimeType: candidate,
+        extension: candidate.startsWith('video/mp4') ? 'mp4' : 'webm',
+      };
     }
   }
-  return 'video/webm';
+  return { mimeType: 'video/webm', extension: 'webm' };
 }
 
 export class LyricClipExporter {
@@ -688,22 +735,36 @@ export class LyricClipExporter {
     for (const vt of videoStream.getVideoTracks()) {
       combinedStream.addTrack(vt);
     }
-    const audioTracks = this.options.audioStream?.getAudioTracks() ?? [];
-    for (const at of audioTracks) {
+    const wantAudio = this.options.includeAudio !== false;
+    const rawAudioTracks = wantAudio ? (this.options.audioStream?.getAudioTracks() ?? []) : [];
+    for (const at of rawAudioTracks) {
       combinedStream.addTrack(at);
     }
+    const audioIncluded = rawAudioTracks.length > 0;
     this.captureStream = combinedStream;
 
-    const mimeType = pickSupportedMimeType();
+    const picked = resolveClipMimeType(audioIncluded, this.options.preferredContainer ?? 'auto');
+    let mimeType = picked.mimeType;
     let recorder: MediaRecorder;
     try {
       recorder = new MediaRecorder(combinedStream, {
         mimeType,
         videoBitsPerSecond: 6_500_000,
-        audioBitsPerSecond: 192_000,
+        ...(audioIncluded ? { audioBitsPerSecond: 192_000 } : {}),
       });
     } catch {
-      recorder = new MediaRecorder(combinedStream);
+      const webmFallback = resolveClipMimeType(audioIncluded, 'webm');
+      try {
+        mimeType = webmFallback.mimeType;
+        recorder = new MediaRecorder(combinedStream, {
+          mimeType,
+          videoBitsPerSecond: 6_500_000,
+          ...(audioIncluded ? { audioBitsPerSecond: 192_000 } : {}),
+        });
+      } catch {
+        recorder = new MediaRecorder(combinedStream);
+        mimeType = recorder.mimeType || 'video/webm';
+      }
     }
     this.recorder = recorder;
 
@@ -758,6 +819,7 @@ export class LyricClipExporter {
         const actualDurationSec = Math.max(0.1, (nowMs - this.startedAtMs) / 1000);
         const wasCancelled = this.cancelled;
         const resolvedMime = recorder.mimeType || mimeType;
+        const extension: 'mp4' | 'webm' = resolvedMime.toLowerCase().includes('mp4') ? 'mp4' : 'webm';
         this.cleanup();
 
         if (wasCancelled) {
@@ -781,6 +843,8 @@ export class LyricClipExporter {
           blob,
           objectUrl,
           mimeType: resolvedMime,
+          extension,
+          audioIncluded,
           durationSec: Number(actualDurationSec.toFixed(2)),
           width: this.outW,
           height: this.outH,

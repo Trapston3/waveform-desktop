@@ -14,6 +14,10 @@ export interface LanPartyTrack {
   artworkUrl?: string;
   isrc?: string;
   requestedBy?: string;
+  addedBy?: string;
+  addedAtMs?: number;
+  upvotes?: number;
+  upvotedBy?: string[];
 }
 
 export interface LanPartyMember {
@@ -38,6 +42,116 @@ export interface LanPartyPlayback {
 export interface LanPartyQueue {
   tracks: LanPartyTrack[];
   currentIndex: number;
+}
+
+function getLanTrackVotes(track: LanPartyTrack): number {
+  if (Array.isArray(track.upvotedBy) && (track.upvotedBy.length > 0 || typeof track.upvotes !== 'number')) {
+    return track.upvotedBy.length;
+  }
+  return typeof track.upvotes === 'number' && Number.isFinite(track.upvotes)
+    ? Math.max(0, Math.round(track.upvotes))
+    : 0;
+}
+
+function reorderLanQueueByVotes(queue: LanPartyQueue, pinnedCount = 0): LanPartyQueue {
+  const tracks = Array.isArray(queue?.tracks) ? queue.tracks : [];
+  if (tracks.length <= 1) {
+    return {
+      tracks: tracks.map((t) => ({
+        ...t,
+        upvotes: getLanTrackVotes(t),
+        ...(Array.isArray(t.upvotedBy) ? { upvotedBy: [...t.upvotedBy] } : {}),
+      })),
+      currentIndex: typeof queue?.currentIndex === 'number' ? queue.currentIndex : 0,
+    };
+  }
+  const safePinned = Math.max(0, Math.min(tracks.length, Math.floor(pinnedCount)));
+  const pinned = tracks.slice(0, safePinned).map((t) => ({
+    ...t,
+    upvotes: getLanTrackVotes(t),
+    ...(Array.isArray(t.upvotedBy) ? { upvotedBy: [...t.upvotedBy] } : {}),
+  }));
+  const sortable = tracks.slice(safePinned).map((t, origIdx) => ({
+    track: {
+      ...t,
+      upvotes: getLanTrackVotes(t),
+      ...(Array.isArray(t.upvotedBy) ? { upvotedBy: [...t.upvotedBy] } : {}),
+    },
+    origIdx,
+  }));
+  sortable.sort((a, b) => {
+    const vDiff = getLanTrackVotes(b.track) - getLanTrackVotes(a.track);
+    if (vDiff !== 0) return vDiff;
+    const tA = typeof a.track.addedAtMs === 'number' ? a.track.addedAtMs : Number.MAX_SAFE_INTEGER;
+    const tB = typeof b.track.addedAtMs === 'number' ? b.track.addedAtMs : Number.MAX_SAFE_INTEGER;
+    if (tA !== tB) return tA - tB;
+    return a.origIdx - b.origIdx;
+  });
+  return {
+    tracks: [...pinned, ...sortable.map((s) => s.track)],
+    currentIndex: typeof queue?.currentIndex === 'number' ? queue.currentIndex : 0,
+  };
+}
+
+function applyLanQueueAdd(
+  queue: LanPartyQueue,
+  track: LanPartyTrack,
+  addedBy?: string,
+  nowMs = Date.now(),
+  pinnedCount = 0
+): LanPartyQueue {
+  if (!track || !track.videoId) return queue;
+  const existing = Array.isArray(queue?.tracks) ? queue.tracks : [];
+  if (existing.some((t) => t.videoId === track.videoId)) return queue;
+  const voters = Array.isArray(track.upvotedBy) ? Array.from(new Set(track.upvotedBy)) : [];
+  const enriched: LanPartyTrack = {
+    ...track,
+    requestedBy: track.requestedBy || addedBy,
+    addedBy: track.addedBy || addedBy,
+    addedAtMs: typeof track.addedAtMs === 'number' ? track.addedAtMs : nowMs,
+    upvotedBy: voters,
+    upvotes: typeof track.upvotes === 'number' && voters.length === 0 ? Math.max(0, track.upvotes) : voters.length,
+  };
+  return reorderLanQueueByVotes(
+    {
+      tracks: [...existing, enriched],
+      currentIndex: typeof queue?.currentIndex === 'number' ? queue.currentIndex : 0,
+    },
+    pinnedCount
+  );
+}
+
+function toggleLanTrackUpvote(
+  queue: LanPartyQueue,
+  videoId: string,
+  voterId: string,
+  pinnedCount = 0
+): LanPartyQueue {
+  const existing = Array.isArray(queue?.tracks) ? queue.tracks : [];
+  const cleanVoter = String(voterId || '').trim();
+  if (!videoId || !cleanVoter) return queue;
+  let found = false;
+  const nextTracks = existing.map((t) => {
+    if (t.videoId !== videoId) return t;
+    found = true;
+    const prev = Array.isArray(t.upvotedBy) ? t.upvotedBy : [];
+    const nextVoters = prev.includes(cleanVoter)
+      ? prev.filter((v) => v !== cleanVoter)
+      : [...prev, cleanVoter];
+    return {
+      ...t,
+      upvotedBy: nextVoters,
+      upvotes: nextVoters.length,
+    };
+  });
+  if (!found) return queue;
+  return reorderLanQueueByVotes(
+    {
+      tracks: nextTracks,
+      currentIndex: typeof queue?.currentIndex === 'number' ? queue.currentIndex : 0,
+    },
+    pinnedCount
+  );
 }
 
 export interface LanHostOptions {
@@ -619,10 +733,11 @@ export class PartyLanServer {
       };
       queueChanged = true;
     } else if (action === 'queueAdd' && msg.track) {
-      this.queue = {
-        ...this.queue,
-        tracks: [...this.queue.tracks, msg.track],
-      };
+      const requester =
+        typeof msg.addedBy === 'string' && msg.addedBy.trim()
+          ? msg.addedBy.trim()
+          : client.name;
+      this.queue = applyLanQueueAdd(this.queue, msg.track, requester, now);
       queueChanged = true;
     } else if (
       action === 'queueMove' &&
@@ -639,6 +754,12 @@ export class PartyLanServer {
         const [moved] = nextTracks.splice(msg.fromIndex, 1);
         nextTracks.splice(msg.toIndex, 0, moved);
         this.queue = { ...this.queue, tracks: nextTracks };
+        queueChanged = true;
+      }
+    } else if (action === 'queueUpvote' && typeof msg.videoId === 'string') {
+      const updated = toggleLanTrackUpvote(this.queue, msg.videoId, client.id);
+      if (updated !== this.queue) {
+        this.queue = updated;
         queueChanged = true;
       }
     }

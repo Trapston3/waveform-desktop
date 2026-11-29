@@ -28,6 +28,7 @@ import { mapLegacyStyleId, StyleRegistry } from './styleRegistry';
 import { WebGlEffectLayer, type WebGlEffectParams } from './webGlEffectLayer';
 
 const HIT_RECT_CAP = 256;
+const REACTION_POOL_CAP = 24;
 
 const FALLBACK_PALETTE: LyricPalette = {
   bgDeep: '#0a0d16',
@@ -185,6 +186,19 @@ export class LyricStageRenderer {
   private readonly hitRectLineIndices = new Int32Array(HIT_RECT_CAP);
   private readonly hitRectBounds = new Float32Array(HIT_RECT_CAP * 4);
   private hitRectCount = 0;
+
+  // Preallocated live party reaction particle pool (zero per-frame allocations)
+  private readonly reactionEmojis: string[] = new Array(REACTION_POOL_CAP).fill('');
+  private readonly reactionX = new Float32Array(REACTION_POOL_CAP);
+  private readonly reactionY = new Float32Array(REACTION_POOL_CAP);
+  private readonly reactionVx = new Float32Array(REACTION_POOL_CAP);
+  private readonly reactionVy = new Float32Array(REACTION_POOL_CAP);
+  private readonly reactionAge = new Float32Array(REACTION_POOL_CAP);
+  private readonly reactionLifetime = new Float32Array(REACTION_POOL_CAP);
+  private readonly reactionScale = new Float32Array(REACTION_POOL_CAP);
+  private readonly reactionActive = new Uint8Array(REACTION_POOL_CAP);
+  private reactionWriteCursor = 0;
+  private reactionActiveCount = 0;
 
   // Pre-allocated reusable objects (zero heap garbage inside 60fps loop)
   private readonly audioMetrics: AudioFrameMetrics = {
@@ -1159,6 +1173,7 @@ export class LyricStageRenderer {
       this.height
     );
     this.ctx.restore();
+    this.renderReactionParticles(this.ctx, dt);
     this.postRenderHook?.();
 
     // Refresh hover hit-test if pointer is active over canvas
@@ -1170,6 +1185,96 @@ export class LyricStageRenderer {
 
     this.frameContext.didSeekThisFrame = false;
     return true;
+  }
+
+  /** Spawns a floating emoji reaction into the preallocated zero-GC particle pool. */
+  spawnReaction(emoji: string): void {
+    const clean = typeof emoji === 'string' ? emoji.trim() : '';
+    if (!clean) return;
+
+    let slot = -1;
+    for (let i = 0; i < REACTION_POOL_CAP; i++) {
+      if (this.reactionActive[i] === 0) {
+        slot = i;
+        break;
+      }
+    }
+    if (slot < 0) {
+      slot = this.reactionWriteCursor;
+      this.reactionWriteCursor = (this.reactionWriteCursor + 1) % REACTION_POOL_CAP;
+    }
+
+    const stageW = this.width > 0 ? this.width : 1280;
+    const stageH = this.height > 0 ? this.height : 720;
+    const inset = Math.max(0, this.currentContentInsetLeft);
+    const usableW = Math.max(120, stageW - inset);
+    const reduce = this.frameContext.reduceMotion;
+
+    this.reactionEmojis[slot] = clean;
+    this.reactionX[slot] = inset + usableW * (0.2 + Math.random() * 0.65);
+    this.reactionY[slot] = stageH * 0.86;
+    this.reactionVx[slot] = reduce ? 0 : (Math.random() - 0.5) * 34;
+    this.reactionVy[slot] = reduce ? -42 : -(86 + Math.random() * 52);
+    this.reactionAge[slot] = 0;
+    this.reactionLifetime[slot] = 2.1 + Math.random() * 0.5;
+    this.reactionScale[slot] = 0.85 + Math.random() * 0.35;
+    this.reactionActive[slot] = 1;
+
+    let activeCount = 0;
+    for (let i = 0; i < REACTION_POOL_CAP; i++) {
+      activeCount += this.reactionActive[i];
+    }
+    this.reactionActiveCount = activeCount;
+  }
+
+  getActiveReactionCount(): number {
+    return this.reactionActiveCount;
+  }
+
+  private renderReactionParticles(ctx: CanvasRenderingContext2D, dt: number): void {
+    if (this.reactionActiveCount === 0) return;
+
+    const reduce = this.frameContext.reduceMotion;
+    const baseSize = Math.max(22, Math.min(38, Math.round((this.height > 0 ? this.height : 720) * 0.045)));
+    let remaining = 0;
+
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    for (let i = 0; i < REACTION_POOL_CAP; i++) {
+      if (this.reactionActive[i] === 0) continue;
+
+      const age = this.reactionAge[i] + dt;
+      const lifetime = this.reactionLifetime[i];
+      if (age >= lifetime) {
+        this.reactionActive[i] = 0;
+        continue;
+      }
+
+      this.reactionAge[i] = age;
+      remaining++;
+
+      const sway = reduce ? 0 : Math.sin(age * 4.2 + i * 1.3) * 14 * dt;
+      const x = this.reactionX[i] + this.reactionVx[i] * dt + sway;
+      const y = this.reactionY[i] + this.reactionVy[i] * dt;
+      this.reactionX[i] = x;
+      this.reactionY[i] = y;
+
+      const progress = age / lifetime;
+      const fadeIn = Math.min(1, progress * 5);
+      const fadeOut = progress > 0.55 ? Math.max(0, 1 - (progress - 0.55) / 0.45) : 1;
+      const alpha = fadeIn * fadeOut;
+      if (alpha <= 0.01) continue;
+
+      const fontPx = Math.round(baseSize * this.reactionScale[i]);
+      ctx.globalAlpha = alpha;
+      ctx.font = `${fontPx}px "Segoe UI Emoji", "Apple Color Emoji", sans-serif`;
+      ctx.fillText(this.reactionEmojis[i], x, y);
+    }
+
+    ctx.restore();
+    this.reactionActiveCount = remaining;
   }
 
   // Click-to-seek and hover hit-testing against recorded style hit-rects and measured layout

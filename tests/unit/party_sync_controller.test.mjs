@@ -26,7 +26,12 @@ export async function resolve(specifier, context, nextResolve) {
 `;
 register(`data:text/javascript,${encodeURIComponent(resolverHook)}`, import.meta.url);
 
-const { PartyDriftController, PartySyncClient } = await import('../../src/services/PartySyncClient.ts');
+const { PartyDriftController, PartySyncClient, MockPartyBroadcastServer } = await import(
+  '../../src/services/PartySyncClient.ts'
+);
+const { applyPartyQueueAdd, togglePartyTrackUpvote, reorderPartyQueueByVotes } = await import(
+  '../../src/models/Party.ts'
+);
 
 describe('Listen Together 5-Sample NTP & 3-Zone Zero-Loop Sync Controller', () => {
   test('5-sample median RTT/offset rejects transient network spikes cleanly', () => {
@@ -128,5 +133,104 @@ describe('Listen Together 5-Sample NTP & 3-Zone Zero-Loop Sync Controller', () =
     // 1.0s later during 4.5s cooldown latch: even if buffer still lags, ZERO repeated seeks!
     client.checkDrift(47200, playback, now + 1000);
     assert.equal(seeks.length, 1, 'Seek cooldown latch must prevent repeated seek loops');
+  });
+
+  test('Collaborative queue add, vote ranking with FIFO tie-break, toggle unvote & pinnedCount', () => {
+    const t1 = { videoId: 'a1', title: 'Alpha', artist: 'Artist 1', durationMs: 180000 };
+    const t2 = { videoId: 'b2', title: 'Beta', artist: 'Artist 2', durationMs: 200000 };
+    const t3 = { videoId: 'c3', title: 'Gamma', artist: 'Artist 3', durationMs: 210000 };
+
+    let q = { tracks: [], currentIndex: 0 };
+    q = applyPartyQueueAdd(q, t1, 'Alice', 'Alice', 1000);
+    q = applyPartyQueueAdd(q, t2, 'Bob', 'Bob', 2000);
+    q = applyPartyQueueAdd(q, t3, 'Cara', 'Cara', 3000);
+    // Duplicate videoId ignored
+    q = applyPartyQueueAdd(q, t2, 'DupUser', 'DupUser', 4000);
+
+    assert.equal(q.tracks.length, 3);
+    assert.deepEqual(
+      q.tracks.map((t) => [t.videoId, t.addedBy, t.addedAtMs]),
+      [
+        ['a1', 'Alice', 1000],
+        ['b2', 'Bob', 2000],
+        ['c3', 'Cara', 3000],
+      ]
+    );
+
+    // 1 upvote on Gamma moves it to the top
+    q = togglePartyTrackUpvote(q, 'c3', 'voter_1');
+    assert.deepEqual(q.tracks.map((t) => t.videoId), ['c3', 'a1', 'b2']);
+    assert.equal(q.tracks[0].upvotes, 1);
+
+    // 1 upvote on Beta: tied at 1 vote with Gamma, FIFO (b2 addedAt 2000 < c3 addedAt 3000) puts b2 ahead of c3
+    q = togglePartyTrackUpvote(q, 'b2', 'voter_2');
+    assert.deepEqual(q.tracks.map((t) => t.videoId), ['b2', 'c3', 'a1']);
+
+    // Second upvote on Gamma puts it strictly ahead (2 > 1)
+    q = togglePartyTrackUpvote(q, 'c3', 'voter_2');
+    assert.deepEqual(q.tracks.map((t) => t.videoId), ['c3', 'b2', 'a1']);
+    assert.equal(q.tracks[0].upvotes, 2);
+
+    // Toggle voter_1 off on Gamma -> back to 1 vote, behind Beta via FIFO
+    q = togglePartyTrackUpvote(q, 'c3', 'voter_1');
+    assert.deepEqual(q.tracks.map((t) => t.videoId), ['b2', 'c3', 'a1']);
+
+    // pinnedCount=1 keeps index 0 anchored while sorting tail
+    const pinned = reorderPartyQueueByVotes(
+      {
+        tracks: [
+          { ...t1, upvotes: 0, addedAtMs: 5000 },
+          { ...t2, upvotes: 1, addedAtMs: 2000 },
+          { ...t3, upvotes: 3, addedAtMs: 3000 },
+        ],
+        currentIndex: 0,
+      },
+      1
+    );
+    assert.deepEqual(pinned.tracks.map((t) => t.videoId), ['a1', 'c3', 'b2']);
+  });
+
+  test('MockPartyBroadcastServer queue control and PartySyncClient reaction deduplication', () => {
+    const server = new MockPartyBroadcastServer('WAVE-8888', 'host_1');
+    server.addMember('host_1', 'Host', true);
+    server.addMember('guest_1', 'Guest', false);
+
+    const client = new PartySyncClient();
+    const receivedQueues = [];
+    const receivedReactions = [];
+    client.setCallbacks({
+      onQueueUpdate: (q) => receivedQueues.push(q),
+      onReaction: (rx) => receivedReactions.push(rx),
+    });
+
+    const f1 = server.handleControl('queueAdd', {
+      track: { videoId: 'v1', title: 'Track 1', artist: 'Art', durationMs: 120000 },
+      addedBy: 'Guest',
+    });
+    const f2 = server.handleControl('queueAdd', {
+      track: { videoId: 'v2', title: 'Track 2', artist: 'Art', durationMs: 120000 },
+      addedBy: 'Host',
+    });
+    const f3 = server.handleControl('queueUpvote', { videoId: 'v2', voterId: 'guest_1' });
+    assert.equal(f3.type, 'queue');
+    client.handleFrame(f1);
+    client.handleFrame(f2);
+    client.handleFrame(f3);
+
+    assert.equal(receivedQueues.length, 3);
+    assert.deepEqual(receivedQueues[2].tracks.map((t) => t.videoId), ['v2', 'v1']);
+
+    const rxFrame = {
+      type: 'reaction',
+      id: 'rx_dup_1',
+      senderId: 'guest_1',
+      senderName: 'Guest',
+      emoji: '🔥',
+      timestamp: Date.now(),
+    };
+    client.handleFrame(rxFrame);
+    client.handleFrame(rxFrame);
+    assert.equal(receivedReactions.length, 1);
+    assert.equal(receivedReactions[0].emoji, '🔥');
   });
 });

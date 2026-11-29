@@ -12,6 +12,49 @@ import { getPlatformBridge, hasPlatformBridge } from '../platform/index';
 
 export type LyricsStatus = 'idle' | 'loading' | 'found' | 'not_found' | 'empty' | 'error';
 
+/**
+ * Formats milliseconds as `[mm:ss.xx]` clamped at `00:00.00`.
+ */
+export function formatLrcTimestamp(ms: number): string {
+  const safe = Math.max(0, Math.round(Number.isFinite(ms) ? ms : 0));
+  const totalSec = Math.floor(safe / 1000);
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  const centis = Math.floor((safe % 1000) / 10);
+  return `[${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(centis).padStart(2, '0')}]`;
+}
+
+function parseLrcStampToMs(minsStr: string, secsStr: string, fracStr?: string): number {
+  const mins = parseInt(minsStr, 10) || 0;
+  const secs = parseInt(secsStr, 10) || 0;
+  const fracRaw = fracStr ? parseInt(fracStr, 10) || 0 : 0;
+  const fracMs = fracStr
+    ? fracStr.length === 1
+      ? fracRaw * 100
+      : fracStr.length === 2
+      ? fracRaw * 10
+      : fracRaw
+    : 0;
+  return (mins * 60 + secs) * 1000 + fracMs;
+}
+
+/**
+ * Shifts all `[mm:ss.xx]` line timestamps and inline `<mm:ss.xx>` enhanced timestamps by `deltaMs`,
+ * preserving metadata tags (`[ar:]`, `[ti:]`, `[offset:]`, etc.) and clamping at `00:00.00`.
+ */
+export function shiftLrcTimestamps(rawLrc: string, deltaMs: number): string {
+  if (!rawLrc || !Number.isFinite(deltaMs) || Math.round(deltaMs) === 0) return rawLrc;
+  const shift = Math.round(deltaMs);
+  return rawLrc
+    .replace(/\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]/g, (_match, m, s, f) => {
+      return formatLrcTimestamp(parseLrcStampToMs(m, s, f) + shift);
+    })
+    .replace(/<(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?>/g, (_match, m, s, f) => {
+      const shifted = formatLrcTimestamp(parseLrcStampToMs(m, s, f) + shift);
+      return `<${shifted.slice(1, -1)}>`;
+    });
+}
+
 export interface LyricsState {
   currentTrackId: string | null;
   lyricsData: ParsedLyrics | null;

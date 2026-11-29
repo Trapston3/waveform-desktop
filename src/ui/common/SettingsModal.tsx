@@ -47,6 +47,7 @@ import {
   useLyricVisualizerStore,
 } from '../../lyricVisualizer/state/lyricVisualizerStore';
 import { FACTORY_EQ_PRESETS } from '../../audio/DspChain';
+import { normalizeAudioDeviceKey } from '../../audio/AutoEqLoader';
 import { LocalMediaScanner } from '../../services/LocalMediaScanner';
 import { useOfflineCacheStore } from '../../services/OfflineCacheService';
 import {
@@ -112,7 +113,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
   } | null>(null);
   const [recordingHotkeyAction, setRecordingHotkeyAction] = useState<string | null>(null);
 
-  const { settings, updateSettings, resetToDefaults } = useSettingsStore();
+  const { settings, updateSettings, resetToDefaults, rememberDeviceAutoEq, forgetDeviceAutoEq } =
+    useSettingsStore();
+  const [audioOutputDevices, setAudioOutputDevices] = useState<
+    Array<{ deviceId: string; label: string }>
+  >([]);
+  const [selectedOutputDeviceId, setSelectedOutputDeviceId] = useState<string>('default');
+  const activeAutoEqProfile = usePlayerStore((s) => s.activeAutoEqProfile);
+  const audioEngine = usePlayerStore((s) => s.audioEngine);
+  const showStatusToast = usePlayerStore((s) => s.showStatusToast);
   const updateState = useUpdateStore((s) => s.state);
   const checkForUpdates = useUpdateStore((s) => s.checkForUpdates);
   const downloadAndInstallUpdate = useUpdateStore((s) => s.downloadAndInstall);
@@ -158,7 +167,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
     if (activeTab === 'storage') {
       void refreshOfflineStats();
     }
-  }, [isOpen, activeTab, refreshOfflineStats]);
+    if (activeTab === 'dsp' && audioEngine?.getOutputDevices) {
+      void audioEngine.getOutputDevices().then((devs) => {
+        if (Array.isArray(devs) && devs.length > 0) {
+          setAudioOutputDevices(devs);
+        }
+      });
+      setSelectedOutputDeviceId(audioEngine.currentOutputDeviceId || 'default');
+    }
+  }, [isOpen, activeTab, refreshOfflineStats, audioEngine]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -850,6 +867,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
           type="checkbox"
           checked={settings['dsp.autoEqEnabled']}
           onChange={(e) => handleUpdate({ 'dsp.autoEqEnabled': e.target.checked })}
+          className="w-4 h-4 accent-[var(--color-accent)] cursor-pointer"
+        />
+      ),
+    },
+    {
+      id: 'autoSwitchAutoEq',
+      tab: 'dsp',
+      title: 'Auto-Switch AutoEQ per Output Device',
+      description: 'Automatically switch headphone EQ profiles when plugging in Bluetooth or USB DACs',
+      keywords: 'autoeq device switch bluetooth usb dac output',
+      control: (
+        <input
+          type="checkbox"
+          checked={settings['dsp.autoSwitchAutoEq'] !== false}
+          onChange={(e) =>
+            handleUpdate({
+              'dsp.autoSwitchAutoEq': e.target.checked,
+              autoSwitchAutoEq: e.target.checked,
+            })
+          }
           className="w-4 h-4 accent-[var(--color-accent)] cursor-pointer"
         />
       ),
@@ -1882,6 +1919,93 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
                     </div>
                     <div className="shrink-0">{entry.control}</div>
                   </div>
+
+                  {entry.id === 'autoSwitchAutoEq' && (
+                    <div className="p-3.5 rounded-xl bg-[var(--color-surface-variant)]/50 border border-[var(--color-outline)] space-y-2.5 text-xs">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <select
+                          aria-label="Audio Output Device for AutoEQ Binding"
+                          value={selectedOutputDeviceId}
+                          onChange={(e) => {
+                            const devId = e.target.value;
+                            setSelectedOutputDeviceId(devId);
+                            const dev = audioOutputDevices.find((d) => d.deviceId === devId);
+                            if (audioEngine && dev) {
+                              void audioEngine.setOutputDevice(dev.deviceId, dev.label);
+                            }
+                          }}
+                          className="flex-1 min-w-[180px] px-2.5 py-1.5 rounded-lg bg-[var(--color-surface)] border border-[var(--color-outline)] text-[11px]"
+                        >
+                          {(audioOutputDevices.length > 0
+                            ? audioOutputDevices
+                            : [
+                                {
+                                  deviceId: 'default',
+                                  label: audioEngine?.currentOutputDeviceLabel || 'System Default Output',
+                                },
+                              ]
+                          ).map((dev) => (
+                            <option key={dev.deviceId} value={dev.deviceId}>
+                              {dev.label}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          disabled={
+                            !(activeAutoEqProfile?.name || settings['dsp.autoEqSelectedProfile'])
+                          }
+                          onClick={() => {
+                            const profileName =
+                              activeAutoEqProfile?.name || settings['dsp.autoEqSelectedProfile'] || '';
+                            if (!profileName) return;
+                            const profileId = activeAutoEqProfile?.id || profileName;
+                            const devObj =
+                              audioOutputDevices.find((d) => d.deviceId === selectedOutputDeviceId) || {
+                                deviceId: audioEngine?.currentOutputDeviceId || 'default',
+                                label:
+                                  audioEngine?.currentOutputDeviceLabel || 'System Default Output',
+                              };
+                            const key = normalizeAudioDeviceKey(devObj);
+                            void rememberDeviceAutoEq(key, {
+                              profileId,
+                              name: profileName,
+                              preampDb: activeAutoEqProfile?.preampGainDb,
+                            });
+                            showStatusToast(`Remembered ${profileName} for ${devObj.label}`);
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-[var(--color-accent)]/20 hover:bg-[var(--color-accent)]/30 disabled:opacity-40 border border-[var(--color-accent)]/40 text-[11px] font-semibold cursor-pointer shrink-0"
+                        >
+                          Remember for current output device
+                        </button>
+                      </div>
+                      {Object.keys(settings['dsp.deviceAutoEqProfiles'] || {}).length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {Object.entries(settings['dsp.deviceAutoEqProfiles'] || {}).map(
+                            ([devKey, binding]) => (
+                              <span
+                                key={devKey}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/5 border border-white/10 text-[10px]"
+                              >
+                                <span className="font-semibold text-[var(--color-accent)]">
+                                  {devKey}
+                                </span>
+                                <span className="opacity-50">→</span>
+                                <span>{binding.name}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => void forgetDeviceAutoEq(devKey)}
+                                  className="hover:text-rose-400 cursor-pointer ml-0.5"
+                                >
+                                  ×
+                                </button>
+                              </span>
+                            )
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   {entry.id === 'lastFm' && (
                     <div className="p-3.5 rounded-xl bg-[var(--color-surface-variant)]/50 border border-[var(--color-outline)] space-y-2.5 text-xs">

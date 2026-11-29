@@ -36,6 +36,7 @@ import { VisualizerContextMenu } from '../../ui/common/VisualizerContextMenu';
 import { MlAudioService } from '../../services/MlAudioService';
 import { usePlayerStore } from '../../state/playerStore';
 import { useLyricsStore } from '../../state/lyricsStore';
+import { usePartyStore } from '../../services/PartySyncClient';
 
 export interface LyricStageControlProps {
   className?: string;
@@ -154,6 +155,28 @@ export const LyricStageControl: React.FC<LyricStageControlProps> = ({
       window.removeEventListener('waveform:open-clip-export', handleOpenExport);
     };
   }, [isOverlayMode]);
+
+  const seenReactionIdsRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    const existing = usePartyStore.getState().reactions;
+    for (const rx of existing) {
+      if (rx?.id) seenReactionIdsRef.current.add(rx.id);
+    }
+    const unsub = usePartyStore.subscribe((state, prevState) => {
+      if (state.reactions === prevState.reactions) return;
+      for (const rx of state.reactions) {
+        if (rx?.id && !seenReactionIdsRef.current.has(rx.id)) {
+          seenReactionIdsRef.current.add(rx.id);
+          if (seenReactionIdsRef.current.size > 200) {
+            const first = seenReactionIdsRef.current.values().next().value;
+            if (first) seenReactionIdsRef.current.delete(first);
+          }
+          rendererRef.current?.spawnReaction(rx.emoji);
+        }
+      }
+    });
+    return unsub;
+  }, []);
 
   const config = useLyricVisualizerStore((s) => s.config);
   const currentSongOffsetMs = useLyricVisualizerStore((s) => s.currentSongOffsetMs);

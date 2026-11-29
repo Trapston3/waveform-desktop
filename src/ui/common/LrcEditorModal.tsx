@@ -6,7 +6,7 @@ import { Clock, RotateCcw, Save, Upload, Wand2, X } from 'lucide-react';
 import type { Song } from '../../models/Song';
 import type { ParsedLyrics } from '../../services/LyricsService';
 import { LyricsService } from '../../services/LyricsService';
-import { useLyricsStore } from '../../state/lyricsStore';
+import { formatLrcTimestamp, shiftLrcTimestamps, useLyricsStore } from '../../state/lyricsStore';
 import { useLyricVisualizerStore } from '../../lyricVisualizer/state/lyricVisualizerStore';
 import { getPlatformBridge, hasPlatformBridge } from '../../platform/index';
 
@@ -56,18 +56,23 @@ export const LrcEditorModal: React.FC<LrcEditorModalProps> = ({
   const currentOffsetMs = trackKey ? perSongOffsetsMs[trackKey] ?? 0 : 0;
 
   const [rawText, setRawText] = useState('');
+  const [globalShiftMs, setGlobalShiftMs] = useState(0);
   const [tapSyncActive, setTapSyncActive] = useState(false);
   const [tapLineIndex, setTapLineIndex] = useState(0);
+  const [tapHistory, setTapHistory] = useState<Array<{ idx: number; prevLine: string }>>([]);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const activeTapRowRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (!isOpen || !trackKey) return;
     let cancelled = false;
     setStatusMessage(null);
+    setGlobalShiftMs(0);
     setTapSyncActive(false);
     setTapLineIndex(0);
+    setTapHistory([]);
 
     if (hasPlatformBridge('getCustomLyrics')) {
       Promise.resolve(getPlatformBridge().getCustomLyrics(trackKey))
@@ -105,6 +110,14 @@ export const LrcEditorModal: React.FC<LrcEditorModalProps> = ({
     }
   };
 
+  const applyGlobalTimestampShift = (deltaMs: number) => {
+    setRawText((prev) => shiftLrcTimestamps(prev, deltaMs));
+    setGlobalShiftMs((prev) => prev + Math.round(deltaMs));
+    setStatusMessage(
+      `Shifted LRC timestamps by ${deltaMs > 0 ? `+${deltaMs}` : deltaMs}ms — click Save Override to apply.`
+    );
+  };
+
   const handleStampLine = () => {
     const lines = rawText.split(/\r?\n/);
     if (lines.length === 0) return;
@@ -117,8 +130,10 @@ export const LrcEditorModal: React.FC<LrcEditorModalProps> = ({
       setStatusMessage('All lines timestamped.');
       return;
     }
-    const stripped = lines[idx].replace(/^(\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]\s*)+/, '').trim();
-    lines[idx] = `${formatLrcStamp(currentPositionMs)} ${stripped}`;
+    const prevLine = lines[idx];
+    const stripped = prevLine.replace(/^(\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]\s*)+/, '').trim();
+    lines[idx] = `${formatLrcTimestamp(currentPositionMs)} ${stripped}`;
+    setTapHistory((h) => [...h.slice(-63), { idx, prevLine }]);
     setRawText(lines.join('\n'));
     const nextIdx = Math.min(lines.length, idx + 1);
     setTapLineIndex(nextIdx);
@@ -128,12 +143,33 @@ export const LrcEditorModal: React.FC<LrcEditorModalProps> = ({
     }
   };
 
+  const handleUndoStamp = () => {
+    if (tapHistory.length === 0) return;
+    const last = tapHistory[tapHistory.length - 1];
+    const lines = rawText.split(/\r?\n/);
+    if (last.idx >= 0 && last.idx < lines.length) {
+      lines[last.idx] = last.prevLine;
+      setRawText(lines.join('\n'));
+      setTapLineIndex(last.idx);
+    }
+    setTapHistory((h) => h.slice(0, -1));
+  };
+
+  useEffect(() => {
+    if (tapSyncActive) {
+      activeTapRowRef.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+    }
+  }, [tapSyncActive, tapLineIndex]);
+
   useEffect(() => {
     if (!isOpen || !tapSyncActive) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code === 'Space') {
         e.preventDefault();
         handleStampLine();
+      } else if (e.key === 'Backspace') {
+        e.preventDefault();
+        handleUndoStamp();
       } else if (e.key === 'Escape') {
         setTapSyncActive(false);
       }
@@ -272,42 +308,122 @@ export const LrcEditorModal: React.FC<LrcEditorModalProps> = ({
             </div>
           </div>
 
-          {/* Tap-to-Sync Toolbar */}
+          {/* Global LRC Timestamp Nudger */}
           <div className="p-3.5 rounded-xl bg-white/[0.04] border border-white/10 flex flex-wrap items-center justify-between gap-3">
-            <div className="min-w-0 flex-1 space-y-0.5">
-              <div className="flex items-center gap-2 text-xs font-semibold">
-                <Wand2 size={14} className="text-[#FA2D48]" />
-                <span>Tap-to-Sync ({formatLrcStamp(currentPositionMs)})</span>
-              </div>
-              <p className="text-[11px] text-white/65 truncate">
-                Line {Math.min(tapLineIndex + 1, Math.max(1, editorLines.length))}/{Math.max(1, editorLines.length)}: {nextLinePreview}
-              </p>
+            <div className="flex items-center gap-2 text-xs">
+              <Clock size={14} className="text-amber-300" />
+              <span className="font-semibold">Shift All Timestamps:</span>
+              <span className="font-mono text-amber-300 font-bold">
+                {globalShiftMs > 0 ? `+${globalShiftMs}ms` : `${globalShiftMs}ms`}
+              </span>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono">
               <button
                 type="button"
-                onClick={() => {
-                  setTapLineIndex(0);
-                  setTapSyncActive((prev) => !prev);
-                }}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
-                  tapSyncActive
-                    ? 'bg-[#FA2D48] text-white'
-                    : 'bg-white/10 hover:bg-white/20 text-white'
-                }`}
+                onClick={() => applyGlobalTimestampShift(-500)}
+                className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 cursor-pointer"
               >
-                {tapSyncActive ? 'Stop Tap Mode (Space)' : 'Start Tap-to-Sync'}
+                -500ms
               </button>
-              {tapSyncActive && (
+              <button
+                type="button"
+                onClick={() => applyGlobalTimestampShift(-100)}
+                className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 cursor-pointer"
+              >
+                -100ms
+              </button>
+              <button
+                type="button"
+                onClick={() => applyGlobalTimestampShift(100)}
+                className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 cursor-pointer"
+              >
+                +100ms
+              </button>
+              <button
+                type="button"
+                onClick={() => applyGlobalTimestampShift(500)}
+                className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 cursor-pointer"
+              >
+                +500ms
+              </button>
+            </div>
+          </div>
+
+          {/* Tap-to-Sync Toolbar */}
+          <div className="p-3.5 rounded-xl bg-white/[0.04] border border-white/10 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <div className="flex items-center gap-2 text-xs font-semibold">
+                  <Wand2 size={14} className="text-[#FA2D48]" />
+                  <span>Tap-to-Sync ({formatLrcStamp(currentPositionMs)})</span>
+                </div>
+                <p className="text-[11px] text-white/65 truncate">
+                  Line {Math.min(tapLineIndex + 1, Math.max(1, editorLines.length))}/{Math.max(1, editorLines.length)}: {nextLinePreview}
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
-                  onClick={handleStampLine}
-                  className="px-3 py-1.5 rounded-lg bg-cyan-500/80 hover:bg-cyan-500 text-black text-xs font-bold cursor-pointer"
+                  onClick={() => {
+                    setTapLineIndex(0);
+                    setTapHistory([]);
+                    setTapSyncActive((prev) => !prev);
+                  }}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                    tapSyncActive
+                      ? 'bg-[#FA2D48] text-white'
+                      : 'bg-white/10 hover:bg-white/20 text-white'
+                  }`}
                 >
-                  Stamp Line
+                  {tapSyncActive ? 'Stop Tap Mode (Esc)' : 'Start Tap-to-Sync'}
                 </button>
-              )}
+                {tapSyncActive && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={tapHistory.length === 0}
+                      onClick={handleUndoStamp}
+                      className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-40 text-xs font-semibold cursor-pointer"
+                    >
+                      Undo
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleStampLine}
+                      className="px-3 py-1.5 rounded-lg bg-cyan-500/80 hover:bg-cyan-500 text-black text-xs font-bold cursor-pointer"
+                    >
+                      Stamp Line (Space)
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
+
+            {tapSyncActive && (
+              <div className="max-h-36 overflow-y-auto rounded-lg bg-black/45 border border-white/10 divide-y divide-white/5">
+                {editorLines.map((lineText, idx) => {
+                  const isActive = idx === tapLineIndex;
+                  return (
+                    <button
+                      key={idx}
+                      ref={isActive ? activeTapRowRef : undefined}
+                      type="button"
+                      onClick={() => setTapLineIndex(idx)}
+                      className={`w-full text-left px-3 py-1.5 text-xs font-mono truncate cursor-pointer transition-colors ${
+                        isActive
+                          ? 'bg-[#FA2D48]/30 text-white font-bold'
+                          : idx < tapLineIndex
+                          ? 'text-emerald-300/80 hover:bg-white/5'
+                          : 'text-white/60 hover:bg-white/5'
+                      }`}
+                    >
+                      <span className="inline-block w-7 text-[10px] opacity-60">{idx + 1}.</span>
+                      {lineText || '(blank)'}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {/* Raw LRC Textarea */}

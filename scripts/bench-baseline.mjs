@@ -198,19 +198,32 @@ async function measureElectronRuntime() {
   let child = null;
   const startMs = performance.now();
   try {
+    const benchEnv = { ...process.env, WAVEFORM_BENCH_MODE: '1', NODE_ENV: 'production' };
+    delete benchEnv.ELECTRON_RUN_AS_NODE;
+
     child = spawn(exePath, args, {
       cwd: ROOT,
       detached: false,
-      stdio: 'ignore',
-      env: { ...process.env, WAVEFORM_BENCH_MODE: '1' },
+      stdio: ['ignore', 'pipe', 'ignore'],
+      env: benchEnv,
     });
 
     const pid = child.pid;
     let bootMs = null;
     let lastSample = null;
-    const deadline = startMs + 12000;
+    let readyAtMs = null;
+    child.stdout?.on('data', (chunk) => {
+      if (readyAtMs === null && String(chunk).includes('[WAVEFORM_BENCH_READY]')) {
+        readyAtMs = performance.now();
+        if (bootMs === null) {
+          bootMs = readyAtMs - startMs;
+        }
+      }
+    });
 
-    // Poll until Electron renderer + GPU child processes stabilize (~3.5s after launch)
+    const deadline = startMs + 15000;
+
+    // Poll until Electron renderer + GPU child processes stabilize (~1.8s after ready signal)
     while (performance.now() < deadline) {
       await new Promise((r) => setTimeout(r, 450));
       if (child.exitCode !== null) break;
@@ -222,7 +235,12 @@ async function measureElectronRuntime() {
         if (mem && mem.workingSetBytes > 0) {
           lastSample = mem;
         }
-        if (bootMs !== null && performance.now() - startMs >= Math.min(5500, bootMs + 2500)) {
+        if (
+          lastSample &&
+          lastSample.count >= 2 &&
+          ((readyAtMs !== null && performance.now() - readyAtMs >= 1600) ||
+            (bootMs !== null && performance.now() - startMs >= Math.min(7500, bootMs + 3200)))
+        ) {
           break;
         }
       } catch {

@@ -9,6 +9,7 @@ import { FACTORY_EQ_PRESETS } from '../../audio/DspChain';
 import {
   AutoEqLoader,
   extractMeasurementRig,
+  normalizeAudioDeviceKey,
   type AutoEqSearchResult,
 } from '../../audio/AutoEqLoader';
 import { InteractiveEqGraph } from '../components/InteractiveEqGraph';
@@ -33,9 +34,13 @@ export const EqualizerView: React.FC = () => {
   const loadAutoEqProfile = usePlayerStore((s) => s.loadAutoEqProfile);
   const setSpatialAudio = usePlayerStore((s) => s.setSpatialAudio);
   const activeAutoEqProfile = usePlayerStore((s) => s.activeAutoEqProfile);
+  const audioEngine = usePlayerStore((s) => s.audioEngine);
+  const showStatusToast = usePlayerStore((s) => s.showStatusToast);
 
   const settings = useSettingsStore((s) => s.settings);
   const updateSettings = useSettingsStore((s) => s.updateSettings);
+  const rememberDeviceAutoEq = useSettingsStore((s) => s.rememberDeviceAutoEq);
+  const forgetDeviceAutoEq = useSettingsStore((s) => s.forgetDeviceAutoEq);
 
   const [activePreset, setActivePreset] = useState<string>(
     settings['dsp.equalizerPreset'] || 'Flat'
@@ -58,6 +63,10 @@ export const EqualizerView: React.FC = () => {
   const [searchResults, setSearchResults] = useState<AutoEqSearchResult[]>([]);
   const [isSearching, setIsSearching] = useState(false);
   const [autoEqFeedback, setAutoEqFeedback] = useState<string | null>(null);
+  const [outputDevices, setOutputDevices] = useState<Array<{ deviceId: string; label: string }>>([]);
+  const [selectedDeviceId, setSelectedDeviceId] = useState<string>(
+    audioEngine?.currentOutputDeviceId || 'default'
+  );
   const searchTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const searchSeqRef = useRef<number>(0);
   const autoHydratedProfileRef = useRef<string | null>(null);
@@ -100,6 +109,21 @@ export const EqualizerView: React.FC = () => {
       setSelectedAutoEq('');
     }
   }, [activeAutoEqProfile, settings]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (audioEngine?.getOutputDevices) {
+      void audioEngine.getOutputDevices().then((devs) => {
+        if (!cancelled && Array.isArray(devs) && devs.length > 0) {
+          setOutputDevices(devs);
+        }
+      });
+      setSelectedDeviceId(audioEngine.currentOutputDeviceId || 'default');
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [audioEngine]);
 
   // Debounced live search across all 17,703 AutoEQ profiles
   useEffect(() => {
@@ -458,6 +482,94 @@ export const EqualizerView: React.FC = () => {
           <p className="text-[11px] text-[var(--color-on-surface-variant)] leading-relaxed">
             Applying AutoEQ dynamically compensates for your headphone acoustic response using multi-stage biquad filters and automatic headroom preamp attenuation.
           </p>
+
+          {/* Per-Device AutoEQ Auto-Switching Controls */}
+          <div className="pt-3 border-t border-white/10 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-white">Auto-Switch per Output Device</span>
+              <input
+                type="checkbox"
+                checked={settings['dsp.autoSwitchAutoEq'] !== false}
+                onChange={(e) =>
+                  void updateSettings({
+                    'dsp.autoSwitchAutoEq': e.target.checked,
+                    autoSwitchAutoEq: e.target.checked,
+                  })
+                }
+                className="w-4 h-4 accent-purple-500 cursor-pointer"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                aria-label="Audio Output Device for AutoEQ"
+                value={selectedDeviceId}
+                onChange={(e) => {
+                  const devId = e.target.value;
+                  setSelectedDeviceId(devId);
+                  const devObj = outputDevices.find((d) => d.deviceId === devId);
+                  if (audioEngine && devObj) {
+                    void audioEngine.setOutputDevice(devObj.deviceId, devObj.label);
+                  }
+                }}
+                className="flex-1 min-w-[160px] px-2.5 py-1.5 rounded-xl bg-white/5 border border-white/10 text-[11px] text-white outline-none"
+              >
+                {(outputDevices.length > 0
+                  ? outputDevices
+                  : [{ deviceId: 'default', label: audioEngine?.currentOutputDeviceLabel || 'System Default Output' }]
+                ).map((d) => (
+                  <option key={d.deviceId} value={d.deviceId} className="bg-[#141419] text-white">
+                    {d.label}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                disabled={!activeAutoEqName}
+                onClick={() => {
+                  const devObj =
+                    outputDevices.find((d) => d.deviceId === selectedDeviceId) || {
+                      deviceId: audioEngine?.currentOutputDeviceId || 'default',
+                      label: audioEngine?.currentOutputDeviceLabel || 'System Default Output',
+                    };
+                  const key = normalizeAudioDeviceKey(devObj);
+                  const profileId = activeAutoEqProfile?.id || activeAutoEqName;
+                  void rememberDeviceAutoEq(key, {
+                    profileId,
+                    name: activeAutoEqName,
+                    preampDb: activeAutoEqProfile?.preampGainDb,
+                  });
+                  showStatusToast(`Remembered ${activeAutoEqName} for ${devObj.label}`);
+                }}
+                className="px-3 py-1.5 rounded-xl bg-purple-500/25 hover:bg-purple-500/40 disabled:opacity-40 border border-purple-400/40 text-[11px] font-semibold text-purple-100 cursor-pointer shrink-0"
+              >
+                Remember for current output device
+              </button>
+            </div>
+
+            {Object.keys(settings['dsp.deviceAutoEqProfiles'] || {}).length > 0 && (
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {Object.entries(settings['dsp.deviceAutoEqProfiles'] || {}).map(([devKey, binding]) => (
+                  <span
+                    key={devKey}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/5 border border-white/10 text-[10px] text-white/85"
+                  >
+                    <span className="font-semibold text-purple-300 truncate max-w-[130px]">{devKey}</span>
+                    <span className="opacity-50">→</span>
+                    <span className="truncate max-w-[130px]">{binding.name}</span>
+                    <button
+                      type="button"
+                      aria-label={`Remove AutoEQ binding for ${devKey}`}
+                      onClick={() => void forgetDeviceAutoEq(devKey)}
+                      className="text-white/50 hover:text-rose-400 cursor-pointer ml-0.5"
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
         </section>
 
         {/* Spatial Audio & Stereo Width Card */}

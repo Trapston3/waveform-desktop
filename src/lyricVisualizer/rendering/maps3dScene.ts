@@ -90,40 +90,40 @@ interface BiomeCameraSpec {
 
 const BIOME_CAMERA_SPECS: Record<MapBiomeKind, BiomeCameraSpec> = {
   cityscape: {
-    distance: 13.8,
-    height: 8.8,
-    fov: 50,
-    lookAhead: 16.5,
+    distance: 13.4,
+    height: 10.2,
+    fov: 44,
+    lookAhead: 12.0,
     lookY: 0.65,
     roadHalfW: 3.6,
     shoulderExtraW: 0.95,
-    routeHalfW: 0.96,
+    routeHalfW: 1.02,
     shieldLabel: 'I-5 N',
     defaultStreet: 'De Anza Blvd',
     speedScale: 1.0,
   },
   highway: {
-    distance: 8.4,
-    height: 4.6,
-    fov: 56,
-    lookAhead: 22.0,
-    lookY: 0.52,
+    distance: 14.8,
+    height: 10.6,
+    fov: 45,
+    lookAhead: 13.8,
+    lookY: 0.55,
     roadHalfW: 5.2,
     shoulderExtraW: 1.25,
-    routeHalfW: 1.16,
+    routeHalfW: 1.28,
     shieldLabel: 'I-280 N',
     defaultStreet: 'I-280 N',
     speedScale: 1.48,
   },
   countryside: {
-    distance: 9.2,
-    height: 5.2,
-    fov: 48,
-    lookAhead: 17.5,
+    distance: 11.4,
+    height: 8.8,
+    fov: 44,
+    lookAhead: 11.0,
     lookY: 0.54,
     roadHalfW: 2.75,
     shoulderExtraW: 0.72,
-    routeHalfW: 0.92,
+    routeHalfW: 0.95,
     shieldLabel: 'SR-1 N',
     defaultStreet: 'Cedar Creek Rd',
     speedScale: 0.92,
@@ -205,8 +205,8 @@ const MAP_PALETTES: Record<MapTimeOfDay, MapPaletteSpec> = {
     skyHorizon: '#1b2538',
     fogHex: 0x1b2538,
     fogDensity: 0.0112,
-    groundHex: 0x161f2f,
-    groundCss: '#161f2f',
+    groundHex: 0x131926,
+    groundCss: '#131926',
     highwayGroundHex: 0x142030,
     highwayGroundCss: '#142030',
     countryGroundHex: 0x162d2a,
@@ -223,17 +223,17 @@ const MAP_PALETTES: Record<MapTimeOfDay, MapPaletteSpec> = {
     crosswalkCss: 'rgba(226, 232, 240, 0.78)',
     routePrimaryHex: 0x0a84ff,
     routePrimaryCss: '#0A84FF',
-    routeGlowHex: 0x38bdf8,
-    routeGlowCss: '#38BDF8',
-    buildingHex: 0x243146,
-    buildingAltHex: 0x32415a,
-    buildingCss: '#243146',
-    buildingShadedCss: '#182233',
-    buildingRoofCss: '#32415a',
-    parkHex: 0x0f5a4f,
-    parkCss: '#0f5a4f',
-    treeFoliageHex: 0x1b4c42,
-    treeFoliageCss: '#1b4c42',
+    routeGlowHex: 0x5ce1ff,
+    routeGlowCss: '#5CE1FF',
+    buildingHex: 0x2f3c52,
+    buildingAltHex: 0x232f44,
+    buildingCss: '#2f3c52',
+    buildingShadedCss: '#232f44',
+    buildingRoofCss: '#384760',
+    parkHex: 0x1f6f58,
+    parkCss: '#1f6f58',
+    treeFoliageHex: 0x4f8a4b,
+    treeFoliageCss: '#4f8a4b',
     treeTrunkHex: 0x4b3b30,
     hillHex: 0x1c3d38,
     hillTopHex: 0x254f46,
@@ -618,6 +618,27 @@ function wrapAngle(rad: number): number {
   return a;
 }
 
+/**
+ * Continuous rolling Countryside terrain height field that smoothly flattens to 0 across the road bed.
+ */
+export function sampleTerrainHeight(
+  x: number,
+  z: number,
+  roadHalfWidth = 3.6,
+  distToRoute = 20
+): number {
+  const edge0 = roadHalfWidth + 1.8;
+  const edge1 = roadHalfWidth + 9.5;
+  const u = Math.max(0, Math.min(1, (distToRoute - edge0) / Math.max(0.01, edge1 - edge0)));
+  const blend = u * u * (3 - 2 * u);
+  if (blend <= 0) return 0;
+  const wave =
+    0.55 +
+    0.45 * Math.sin(x * 0.065 + 0.7) * Math.cos(z * 0.058 - 0.4) +
+    0.26 * Math.sin((x + z) * 0.11);
+  return Math.max(0, wave * 0.92 * blend);
+}
+
 // ---------------------------------------------------------------------------
 // C1-Continuous 2D XZ Biome Route Graph (Real Turns & Sweeping Curves, Zero-GC)
 // ---------------------------------------------------------------------------
@@ -854,12 +875,33 @@ class BiomeRouteGraph {
   }
 }
 
+const _lookSampleNear: RouteSample = {
+  x: 0,
+  z: 0,
+  heading: 0,
+  tx: 0,
+  tz: -1,
+  curvature: 0,
+  segIdx: 0,
+  streetName: '',
+};
+const _lookSampleFar: RouteSample = {
+  x: 0,
+  z: 0,
+  heading: 0,
+  tx: 0,
+  tz: -1,
+  curvature: 0,
+  segIdx: 0,
+  streetName: '',
+};
+
 export function computeUnifiedLookaheadTurn(
   route: BiomeRouteGraph,
   sRaw: number
 ): { direction: UpcomingTurnDirection; distanceMeters: number; streetName: string } {
   const s = Math.max(0, sRaw);
-  route.ensureLength(s + 110);
+  route.ensureLength(s + 140);
   const segCount = route.getSegmentCount();
   let lo = 0;
   let hi = Math.max(0, segCount - 1);
@@ -874,38 +916,44 @@ export function computeUnifiedLookaheadTurn(
 
   if (cur.kind !== 'straight') {
     const remainingCurve = cur.endS - s;
-    if (remainingCurve > 3.5) {
+    if (remainingCurve > 2.0) {
       return {
         direction: cur.turnAngle < 0 ? 'left' : 'right',
         distanceMeters: Math.max(5, Math.round(remainingCurve * 2)),
         streetName: nextSeg ? nextSeg.streetName : cur.streetName,
       };
     }
-    if (nextSeg && nextSeg.kind !== 'straight' && nextSeg.startS - s <= 34) {
-      const afterTurn = route.getSegment(Math.min(segCount - 1, lo + 2));
+  }
+
+  // Scan further ahead along upcoming segments (up to 68m) so turn arrows anticipate curves cleanly
+  for (let i = lo + 1; i < segCount; i++) {
+    const cand = route.getSegment(i);
+    const dist = Math.max(0, cand.startS - s);
+    if (dist > 68) break;
+    if (cand.kind !== 'straight') {
+      const afterTurn = route.getSegment(Math.min(segCount - 1, i + 1));
       return {
-        direction: nextSeg.turnAngle < 0 ? 'left' : 'right',
-        distanceMeters: Math.max(10, Math.round(Math.max(0, nextSeg.startS - s) * 4)),
-        streetName: afterTurn ? afterTurn.streetName : nextSeg.streetName,
+        direction: cand.turnAngle < 0 ? 'left' : 'right',
+        distanceMeters: Math.max(10, Math.round(dist * 4)),
+        streetName: afterTurn ? afterTurn.streetName : cand.streetName,
       };
     }
+  }
+
+  // Tangent lookahead safety check so visible forward road bends always agree with HUD arrow
+  route.sampleAt(s + 4, _lookSampleNear);
+  route.sampleAt(s + 48, _lookSampleFar);
+  const deltaHeading = wrapAngle(_lookSampleFar.heading - _lookSampleNear.heading);
+  if (Math.abs(deltaHeading) > 0.14) {
     return {
-      direction: 'straight',
-      distanceMeters: 150,
+      direction: deltaHeading < 0 ? 'left' : 'right',
+      distanceMeters: 80,
       streetName: nextSeg ? nextSeg.streetName : cur.streetName,
     };
   }
 
   if (nextSeg && nextSeg.kind !== 'straight') {
     const dist = Math.max(0, nextSeg.startS - s);
-    if (dist <= 34) {
-      const afterTurn = route.getSegment(Math.min(segCount - 1, lo + 2));
-      return {
-        direction: nextSeg.turnAngle < 0 ? 'left' : 'right',
-        distanceMeters: Math.max(10, Math.round(dist * 4)),
-        streetName: afterTurn ? afterTurn.streetName : nextSeg.streetName,
-      };
-    }
     return {
       direction: 'straight',
       distanceMeters: Math.max(40, Math.round(dist * 4)),
@@ -916,7 +964,7 @@ export function computeUnifiedLookaheadTurn(
   return {
     direction: 'straight',
     distanceMeters: 150,
-    streetName: cur.streetName,
+    streetName: nextSeg && cur.kind !== 'straight' ? nextSeg.streetName : cur.streetName,
   };
 }
 
@@ -1071,9 +1119,9 @@ export function buildHighwayGantryDescriptor(
 // Pre-allocated Pool Constants
 // ---------------------------------------------------------------------------
 
-const ROAD_SEGMENTS = 96;
+const ROAD_SEGMENTS = 128;
 const ROAD_LOOK_BACK = 22.0;
-const ROAD_LOOK_AHEAD = 112.0;
+const ROAD_LOOK_AHEAD = 235.0;
 const ROAD_SPAN = ROAD_LOOK_BACK + ROAD_LOOK_AHEAD;
 
 const LANE_DASH_COUNT = 84; // up to 4 lanes x 21 dashes
@@ -1083,10 +1131,12 @@ const TRAFFIC_LIGHT_COUNT = 16;
 
 // Cityscape pools
 const CITY_GRID_RADIUS = 6;
-const CITY_BLOCK_COUNT = 156;
-const CITY_WINDOW_COUNT = 180;
-const CITY_PARK_COUNT = 28;
-const CITY_TREE_COUNT = 64;
+const CITY_BLOCK_COUNT = 220;
+const CITY_WINDOW_COUNT = 240;
+const CITY_PARK_COUNT = 44;
+const CITY_TREE_COUNT = 104;
+const CITY_SIDEWALK_COUNT = 84;
+const CITY_LAMP_COUNT = 48;
 const NIGHT_STAR_COUNT = 120;
 
 // Highway pools
@@ -1099,7 +1149,7 @@ const HIGHWAY_TREE_COUNT = 96;
 // Countryside pools
 const COUNTRY_HILL_COUNT = 48;
 const COUNTRY_MEADOW_COUNT = 44;
-const COUNTRY_TREE_COUNT = 96;
+const COUNTRY_TREE_COUNT = 144;
 const COUNTRY_FENCE_COUNT = 72;
 const COUNTRY_COTTAGE_COUNT = 16;
 
@@ -1123,15 +1173,19 @@ interface ThreeMapsState {
   readonly hemiLight: THREE.HemisphereLight;
   readonly groundMesh: THREE.Mesh;
   readonly groundMat: THREE.MeshLambertMaterial;
+  readonly roadMesh: THREE.Mesh;
   readonly roadGeo: THREE.BufferGeometry;
   readonly roadPosArr: Float32Array;
   readonly roadMat: THREE.MeshLambertMaterial;
+  readonly shoulderMesh: THREE.Mesh;
   readonly shoulderGeo: THREE.BufferGeometry;
   readonly shoulderPosArr: Float32Array;
   readonly shoulderMat: THREE.MeshLambertMaterial;
+  readonly routeMesh: THREE.Mesh;
   readonly routeGeo: THREE.BufferGeometry;
   readonly routePosArr: Float32Array;
   readonly routeMat: THREE.MeshBasicMaterial;
+  readonly routeCoreMesh: THREE.Mesh;
   readonly routeCoreGeo: THREE.BufferGeometry;
   readonly routeCorePosArr: Float32Array;
   readonly routeCoreMat: THREE.MeshBasicMaterial;
@@ -1139,10 +1193,10 @@ interface ThreeMapsState {
   readonly laneDashMat: THREE.MeshBasicMaterial;
   readonly chevronMesh: THREE.InstancedMesh;
   readonly chevronMat: THREE.MeshBasicMaterial;
-  // Sleek White CarPlay Sedan + Route Shield Pill
+  // Sleek White CarPlay Sedan + Grounded Pivot + Route Shield Pill
   readonly carGroup: THREE.Group;
-  readonly carHeadlightLeft: THREE.Mesh;
-  readonly carHeadlightRight: THREE.Mesh;
+  readonly carBodyPivot: THREE.Group;
+  readonly headlightPoolMesh: THREE.Mesh;
   readonly carHeadlightBeamMat: THREE.MeshBasicMaterial;
   readonly carTaillightMat: THREE.MeshBasicMaterial;
   readonly carTurnLeftMat: THREE.MeshBasicMaterial;
@@ -1155,6 +1209,10 @@ interface ThreeMapsState {
   readonly cityGroup: THREE.Group;
   readonly crosswalkMesh: THREE.InstancedMesh;
   readonly crosswalkMat: THREE.MeshBasicMaterial;
+  readonly citySidewalkMesh: THREE.InstancedMesh;
+  readonly citySidewalkMat: THREE.MeshLambertMaterial;
+  readonly cityLampPoleMesh: THREE.InstancedMesh;
+  readonly cityLampGlowMesh: THREE.InstancedMesh;
   readonly cityBlocksMesh: THREE.InstancedMesh;
   readonly cityBlocksMat: THREE.MeshLambertMaterial;
   readonly citySetbacksMesh: THREE.InstancedMesh;
@@ -1466,6 +1524,53 @@ function paintHighwayGantryCanvas(
   g.fillText(desc.destination, 26, 121, Math.max(120, distPillX - 38));
 }
 
+function createHeadlightPoolTexture(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 512;
+  const g = c.getContext('2d');
+  if (!g) return null;
+
+  g.clearRect(0, 0, c.width, c.height);
+  // Dual soft radial warm cones overlapping cleanly on the road surface ahead of the bumper
+  const drawBeam = (bx: number) => {
+    const grad = g.createRadialGradient(bx, c.height * 0.88, 6, bx, c.height * 0.44, c.height * 0.56);
+    grad.addColorStop(0.0, 'rgba(255, 248, 224, 0.48)');
+    grad.addColorStop(0.32, 'rgba(255, 240, 198, 0.24)');
+    grad.addColorStop(0.68, 'rgba(255, 228, 175, 0.08)');
+    grad.addColorStop(1.0, 'rgba(255, 220, 160, 0)');
+    g.fillStyle = grad;
+    g.beginPath();
+    g.ellipse(bx, c.height * 0.52, c.width * 0.34, c.height * 0.46, 0, 0, Math.PI * 2);
+    g.fill();
+  };
+  drawBeam(c.width * 0.36);
+  drawBeam(c.width * 0.64);
+
+  // Soft perimeter feather mask so canvas edges never produce rectangular seams
+  g.globalCompositeOperation = 'destination-in';
+  const mask = g.createRadialGradient(
+    c.width * 0.5,
+    c.height * 0.58,
+    c.width * 0.14,
+    c.width * 0.5,
+    c.height * 0.52,
+    c.height * 0.48
+  );
+  mask.addColorStop(0.0, 'rgba(255,255,255,1)');
+  mask.addColorStop(0.65, 'rgba(255,255,255,0.72)');
+  mask.addColorStop(1.0, 'rgba(255,255,255,0)');
+  g.fillStyle = mask;
+  g.fillRect(0, 0, c.width, c.height);
+  g.globalCompositeOperation = 'source-over';
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 function createRibbonGeometry(segments: number): {
   geo: THREE.BufferGeometry;
   pos: Float32Array;
@@ -1599,11 +1704,15 @@ export class Maps3DScene {
   private smoothedCarZ = 18;
   private smoothedCarHeading = 0;
   private smoothedCarBank = 0;
+  private smoothedCarPitch = 0;
   private chaseHeading = 0;
   private beatPulse = 0;
   private lastTimeSec = -1;
 
   // Pre-allocated zero-GC scratch objects & typed arrays
+  private readonly countryHillX = new Float32Array(COUNTRY_HILL_COUNT);
+  private readonly countryHillZ = new Float32Array(COUNTRY_HILL_COUNT);
+  private readonly countryHillR = new Float32Array(COUNTRY_HILL_COUNT);
   private readonly dummy = new THREE.Object3D();
   private readonly tmpVec = new THREE.Vector3();
   private readonly tmpColor = new THREE.Color();
@@ -1862,6 +1971,7 @@ export class Maps3DScene {
     const groundMesh = new THREE.Mesh(groundGeo, groundMat);
     groundMesh.rotation.x = -Math.PI * 0.5;
     groundMesh.position.set(0, -0.04, 0);
+    groundMesh.frustumCulled = false;
     scene.add(groundMesh);
 
     // Turning 2D XZ Road Shoulder, Asphalt & Glowing Apple Blue Route Ribbon
@@ -1870,12 +1980,14 @@ export class Maps3DScene {
     const shoulderMat = trackDisp(
       new THREE.MeshLambertMaterial({
         color: MAP_PALETTES.night.shoulderHex,
+        side: THREE.DoubleSide,
         polygonOffset: true,
-        polygonOffsetFactor: 2,
-        polygonOffsetUnits: 2,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
       })
     );
     const shoulderMesh = new THREE.Mesh(shoulder.geo, shoulderMat);
+    shoulderMesh.frustumCulled = false;
     shoulderMesh.renderOrder = 1;
     scene.add(shoulderMesh);
 
@@ -1884,12 +1996,14 @@ export class Maps3DScene {
     const roadMat = trackDisp(
       new THREE.MeshLambertMaterial({
         color: MAP_PALETTES.night.roadHex,
+        side: THREE.DoubleSide,
         polygonOffset: true,
-        polygonOffsetFactor: 1,
-        polygonOffsetUnits: 1,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
       })
     );
     const roadMesh = new THREE.Mesh(road.geo, roadMat);
+    roadMesh.frustumCulled = false;
     roadMesh.renderOrder = 2;
     scene.add(roadMesh);
 
@@ -1898,15 +2012,17 @@ export class Maps3DScene {
     const routeMat = trackDisp(
       new THREE.MeshBasicMaterial({
         color: MAP_PALETTES.night.routePrimaryHex,
+        side: THREE.DoubleSide,
         transparent: true,
-        opacity: 0.94,
+        opacity: 0.95,
         depthWrite: false,
         polygonOffset: true,
-        polygonOffsetFactor: -3,
-        polygonOffsetUnits: -3,
+        polygonOffsetFactor: -4,
+        polygonOffsetUnits: -4,
       })
     );
     const routeMesh = new THREE.Mesh(route.geo, routeMat);
+    routeMesh.frustumCulled = false;
     routeMesh.renderOrder = 5;
     scene.add(routeMesh);
 
@@ -1915,15 +2031,17 @@ export class Maps3DScene {
     const routeCoreMat = trackDisp(
       new THREE.MeshBasicMaterial({
         color: MAP_PALETTES.night.routeGlowHex,
+        side: THREE.DoubleSide,
         transparent: true,
-        opacity: 0.92,
+        opacity: 0.96,
         depthWrite: false,
         polygonOffset: true,
-        polygonOffsetFactor: -4,
-        polygonOffsetUnits: -4,
+        polygonOffsetFactor: -6,
+        polygonOffsetUnits: -6,
       })
     );
     const routeCoreMesh = new THREE.Mesh(routeCore.geo, routeCoreMat);
+    routeCoreMesh.frustumCulled = false;
     routeCoreMesh.renderOrder = 6;
     scene.add(routeCoreMesh);
 
@@ -1936,8 +2054,8 @@ export class Maps3DScene {
         opacity: 0.82,
         depthWrite: false,
         polygonOffset: true,
-        polygonOffsetFactor: -1,
-        polygonOffsetUnits: -1,
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -3,
       })
     );
     const laneDashMesh = new THREE.InstancedMesh(dashGeo, laneDashMat, LANE_DASH_COUNT);
@@ -1953,11 +2071,11 @@ export class Maps3DScene {
       new THREE.MeshBasicMaterial({
         color: 0xe0f2fe,
         transparent: true,
-        opacity: 0.92,
+        opacity: 0.94,
         depthWrite: false,
         polygonOffset: true,
-        polygonOffsetFactor: -5,
-        polygonOffsetUnits: -5,
+        polygonOffsetFactor: -7,
+        polygonOffsetUnits: -7,
       })
     );
     const chevronMesh = new THREE.InstancedMesh(chevGeo, chevronMat, CHEVRON_COUNT);
@@ -1966,9 +2084,12 @@ export class Maps3DScene {
     scene.add(chevronMesh);
 
     // -----------------------------------------------------------------------
-    // Sleek White Low-Poly 3D CarPlay Sedan + Blinking Signals + Route Shield
+    // Sleek White Low-Poly 3D CarPlay Sedan + Grounded Pivot + Soft Headlight Pool
     // -----------------------------------------------------------------------
     const carGroup = new THREE.Group();
+    const carBodyPivot = new THREE.Group();
+    carGroup.add(carBodyPivot);
+
     const carBodyMat = trackDisp(
       new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.24, metalness: 0.22 })
     );
@@ -1984,12 +2105,17 @@ export class Maps3DScene {
         depthWrite: false,
       })
     );
+    const headlightPoolTex = createHeadlightPoolTexture();
+    if (headlightPoolTex) trackDisp(headlightPoolTex);
     const carHeadlightBeamMat = trackDisp(
       new THREE.MeshBasicMaterial({
-        color: 0xfff8d6,
+        map: headlightPoolTex ?? undefined,
+        color: 0xfff8e6,
         transparent: true,
-        opacity: 0.24,
+        opacity: headlightPoolTex ? 0.72 : 0.14,
+        blending: THREE.AdditiveBlending,
         depthWrite: false,
+        side: THREE.DoubleSide,
       })
     );
     const carTaillightMat = trackDisp(new THREE.MeshBasicMaterial({ color: 0xff3b30 }));
@@ -2000,30 +2126,32 @@ export class Maps3DScene {
     const dropShadowGeo = trackDisp(new THREE.PlaneGeometry(1.65, 3.0));
     dropShadowGeo.rotateX(-Math.PI * 0.5);
     const dropShadowMesh = new THREE.Mesh(dropShadowGeo, carShadowMat);
-    dropShadowMesh.position.set(0, 0.04, 0.05);
+    dropShadowMesh.position.set(0, 0.068, 0.05);
+    dropShadowMesh.renderOrder = 4;
     carGroup.add(dropShadowMesh);
 
     const chassisGeo = trackDisp(new THREE.BoxGeometry(1.24, 0.34, 2.48));
     const chassisMesh = new THREE.Mesh(chassisGeo, carBodyMat);
     chassisMesh.position.set(0, 0.31, 0);
-    carGroup.add(chassisMesh);
+    carBodyPivot.add(chassisMesh);
 
     const hoodGeo = trackDisp(new THREE.BoxGeometry(1.16, 0.14, 0.72));
     const hoodMesh = new THREE.Mesh(hoodGeo, carBodyMat);
     hoodMesh.position.set(0, 0.44, -0.82);
     hoodMesh.rotation.x = 0.08;
-    carGroup.add(hoodMesh);
+    carBodyPivot.add(hoodMesh);
 
     const cabinGeo = trackDisp(new THREE.BoxGeometry(1.02, 0.32, 1.28));
     const cabinMesh = new THREE.Mesh(cabinGeo, carGlassMat);
     cabinMesh.position.set(0, 0.6, 0.12);
-    carGroup.add(cabinMesh);
+    carBodyPivot.add(cabinMesh);
 
     const roofGeo = trackDisp(new THREE.BoxGeometry(0.96, 0.065, 0.94));
     const roofMesh = new THREE.Mesh(roofGeo, carBodyMat);
     roofMesh.position.set(0, 0.77, 0.16);
-    carGroup.add(roofMesh);
+    carBodyPivot.add(roofMesh);
 
+    // Wheels mounted directly to yaw-only carGroup so tires never dip below y=0 when carBodyPivot rolls
     const wheelGeo = trackDisp(new THREE.CylinderGeometry(0.21, 0.21, 0.16, 10));
     wheelGeo.rotateZ(Math.PI * 0.5);
     const wheelPositions: readonly [number, number, number][] = [
@@ -2042,41 +2170,37 @@ export class Maps3DScene {
     const lampGeo = trackDisp(new THREE.BoxGeometry(0.24, 0.09, 0.06));
     const hlLeft = new THREE.Mesh(lampGeo, carHeadlampMat);
     hlLeft.position.set(-0.4, 0.35, -1.24);
-    carGroup.add(hlLeft);
+    carBodyPivot.add(hlLeft);
     const hlRight = new THREE.Mesh(lampGeo, carHeadlampMat);
     hlRight.position.set(0.4, 0.35, -1.24);
-    carGroup.add(hlRight);
+    carBodyPivot.add(hlRight);
 
-    const beamGeo = trackDisp(new THREE.ConeGeometry(1.15, 5.8, 12, 1, true));
-    beamGeo.rotateX(Math.PI * 0.5);
-    const carHeadlightLeft = new THREE.Mesh(beamGeo, carHeadlightBeamMat);
-    carHeadlightLeft.position.set(-0.4, 0.16, -4.15);
-    carHeadlightLeft.scale.set(1.0, 0.18, 1.0);
-    carGroup.add(carHeadlightLeft);
-    const carHeadlightRight = new THREE.Mesh(beamGeo, carHeadlightBeamMat);
-    carHeadlightRight.position.set(0.4, 0.16, -4.15);
-    carHeadlightRight.scale.set(1.0, 0.18, 1.0);
-    carGroup.add(carHeadlightRight);
+    const headlightPoolGeo = trackDisp(new THREE.PlaneGeometry(4.6, 9.2));
+    headlightPoolGeo.rotateX(-Math.PI * 0.5);
+    const headlightPoolMesh = new THREE.Mesh(headlightPoolGeo, carHeadlightBeamMat);
+    headlightPoolMesh.position.set(0, 0.094, -5.1);
+    headlightPoolMesh.renderOrder = 5;
+    carGroup.add(headlightPoolMesh);
 
     const tailGeo = trackDisp(new THREE.BoxGeometry(0.26, 0.1, 0.06));
     const tlLeft = new THREE.Mesh(tailGeo, carTaillightMat);
     tlLeft.position.set(-0.42, 0.38, 1.24);
-    carGroup.add(tlLeft);
+    carBodyPivot.add(tlLeft);
     const tlRight = new THREE.Mesh(tailGeo, carTaillightMat);
     tlRight.position.set(0.42, 0.38, 1.24);
-    carGroup.add(tlRight);
+    carBodyPivot.add(tlRight);
     const tailBarGeo = trackDisp(new THREE.BoxGeometry(0.58, 0.045, 0.05));
     const tailBar = new THREE.Mesh(tailBarGeo, carTaillightMat);
     tailBar.position.set(0, 0.39, 1.24);
-    carGroup.add(tailBar);
+    carBodyPivot.add(tailBar);
 
     const turnGeo = trackDisp(new THREE.BoxGeometry(0.11, 0.09, 0.08));
     const turnLeft = new THREE.Mesh(turnGeo, carTurnLeftMat);
     turnLeft.position.set(-0.56, 0.36, 1.23);
-    carGroup.add(turnLeft);
+    carBodyPivot.add(turnLeft);
     const turnRight = new THREE.Mesh(turnGeo, carTurnRightMat);
     turnRight.position.set(0.56, 0.36, 1.23);
-    carGroup.add(turnRight);
+    carBodyPivot.add(turnRight);
 
     // Pre-allocated biome route shield pill textures ("I-5 N" / "I-280 N" / "SR-1 N")
     const shieldTextures: Record<MapBiomeKind, THREE.CanvasTexture | null> = {
@@ -2088,7 +2212,7 @@ export class Maps3DScene {
     if (shieldTextures.highway) trackDisp(shieldTextures.highway);
     if (shieldTextures.countryside) trackDisp(shieldTextures.countryside);
 
-    // Raised & pulled closer behind sedan so route shield never clips the bottom viewport edge
+    // Raised & pulled closer behind sedan so route shield stays unclipped in 16:9 & 9:16
     const shieldGeo = trackDisp(new THREE.PlaneGeometry(2.05, 0.76));
     const shieldMat = trackDisp(
       new THREE.MeshBasicMaterial({
@@ -2096,12 +2220,13 @@ export class Maps3DScene {
         color: 0xffffff,
         transparent: true,
         depthWrite: false,
+        depthTest: false,
       })
     );
     const shieldMesh = new THREE.Mesh(shieldGeo, shieldMat);
-    shieldMesh.position.set(0, 0.42, 1.92);
-    shieldMesh.rotation.x = -Math.PI * 0.28;
-    shieldMesh.renderOrder = 9;
+    shieldMesh.position.set(0, 0.56, 1.95);
+    shieldMesh.rotation.x = -Math.PI * 0.26;
+    shieldMesh.renderOrder = 10;
     carGroup.add(shieldMesh);
 
     const haloGeo = trackDisp(new THREE.RingGeometry(1.08, 1.52, 28));
@@ -2115,7 +2240,8 @@ export class Maps3DScene {
       })
     );
     const carHaloMesh = new THREE.Mesh(haloGeo, carHaloMat);
-    carHaloMesh.position.set(0, 0.07, 0);
+    carHaloMesh.position.set(0, 0.088, 0);
+    carHaloMesh.renderOrder = 6;
     carGroup.add(carHaloMesh);
     scene.add(carGroup);
 
@@ -2126,9 +2252,31 @@ export class Maps3DScene {
     const poleMat = trackDisp(new THREE.MeshLambertMaterial({ color: 0x64748b }));
 
     // -----------------------------------------------------------------------
-    // BIOME 1: CITYSCAPE (Multi-Tier Setback Towers, Window Grids, Parks, Crosswalks)
+    // BIOME 1: CITYSCAPE (Continuous Sidewalks, Streetlamps, Slate-Indigo Towers, Parks)
     // -----------------------------------------------------------------------
     const cityGroup = new THREE.Group();
+
+    const sidewalkGeo = trackDisp(new THREE.BoxGeometry(1.75, 0.05, 9.2));
+    const citySidewalkMat = trackDisp(
+      new THREE.MeshLambertMaterial({ color: MAP_PALETTES.night.shoulderHex })
+    );
+    const citySidewalkMesh = new THREE.InstancedMesh(sidewalkGeo, citySidewalkMat, CITY_SIDEWALK_COUNT);
+    citySidewalkMesh.frustumCulled = false;
+    citySidewalkMesh.renderOrder = 1;
+    cityGroup.add(citySidewalkMesh);
+
+    const lampPoleGeo = trackDisp(new THREE.CylinderGeometry(0.05, 0.06, 2.8, 6));
+    const cityLampPoleMesh = new THREE.InstancedMesh(lampPoleGeo, poleMat, CITY_LAMP_COUNT);
+    cityLampPoleMesh.frustumCulled = false;
+    cityGroup.add(cityLampPoleMesh);
+
+    const lampHeadGeo = trackDisp(new THREE.SphereGeometry(0.16, 6, 6));
+    const lampHeadMat = trackDisp(
+      new THREE.MeshBasicMaterial({ color: 0xfef3c7, transparent: true, opacity: 0.88 })
+    );
+    const cityLampGlowMesh = new THREE.InstancedMesh(lampHeadGeo, lampHeadMat, CITY_LAMP_COUNT);
+    cityLampGlowMesh.frustumCulled = false;
+    cityGroup.add(cityLampGlowMesh);
 
     const cwGeo = trackDisp(new THREE.BoxGeometry(0.46, 0.024, 1.55));
     const crosswalkMat = trackDisp(
@@ -2408,12 +2556,14 @@ export class Maps3DScene {
     const riverBankMat = trackDisp(
       new THREE.MeshLambertMaterial({
         color: MAP_PALETTES.night.riverBankHex,
+        side: THREE.DoubleSide,
         polygonOffset: true,
         polygonOffsetFactor: 1,
         polygonOffsetUnits: 1,
       })
     );
     const riverBankMesh = new THREE.Mesh(riverBank.geo, riverBankMat);
+    riverBankMesh.frustumCulled = false;
     countryGroup.add(riverBankMesh);
 
     const river = createRibbonGeometry(ROAD_SEGMENTS);
@@ -2421,6 +2571,7 @@ export class Maps3DScene {
     const riverMat = trackDisp(
       new THREE.MeshBasicMaterial({
         color: MAP_PALETTES.night.waterHex,
+        side: THREE.DoubleSide,
         transparent: true,
         opacity: 0.94,
         depthWrite: false,
@@ -2430,6 +2581,7 @@ export class Maps3DScene {
       })
     );
     const riverMesh = new THREE.Mesh(river.geo, riverMat);
+    riverMesh.frustumCulled = false;
     countryGroup.add(riverMesh);
 
     const hillGeo = trackDisp(new THREE.SphereGeometry(1, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.52));
@@ -2456,13 +2608,18 @@ export class Maps3DScene {
     countryGroup.add(countryTreesTrunk);
 
     const countryTreesCrownMat = trackDisp(
-      new THREE.MeshLambertMaterial({ color: MAP_PALETTES.night.treeFoliageHex })
+      new THREE.MeshLambertMaterial({ color: 0xffffff })
     );
     const countryTreesCrown = new THREE.InstancedMesh(
       roundedTreeGeo,
       countryTreesCrownMat,
       COUNTRY_TREE_COUNT
     );
+    for (let i = 0; i < COUNTRY_TREE_COUNT; i++) {
+      this.tmpColor.setHex((i & 1) === 0 ? 0x4f8a4b : 0x6aa85e);
+      countryTreesCrown.setColorAt(i, this.tmpColor);
+    }
+    if (countryTreesCrown.instanceColor) countryTreesCrown.instanceColor.needsUpdate = true;
     countryTreesCrown.frustumCulled = false;
     countryGroup.add(countryTreesCrown);
 
@@ -2532,15 +2689,19 @@ export class Maps3DScene {
       hemiLight,
       groundMesh,
       groundMat,
+      roadMesh,
       roadGeo: road.geo,
       roadPosArr: road.pos,
       roadMat,
+      shoulderMesh,
       shoulderGeo: shoulder.geo,
       shoulderPosArr: shoulder.pos,
       shoulderMat,
+      routeMesh,
       routeGeo: route.geo,
       routePosArr: route.pos,
       routeMat,
+      routeCoreMesh,
       routeCoreGeo: routeCore.geo,
       routeCorePosArr: routeCore.pos,
       routeCoreMat,
@@ -2549,8 +2710,8 @@ export class Maps3DScene {
       chevronMesh,
       chevronMat,
       carGroup,
-      carHeadlightLeft,
-      carHeadlightRight,
+      carBodyPivot,
+      headlightPoolMesh,
       carHeadlightBeamMat,
       carTaillightMat,
       carTurnLeftMat,
@@ -2562,6 +2723,10 @@ export class Maps3DScene {
       cityGroup,
       crosswalkMesh,
       crosswalkMat,
+      citySidewalkMesh,
+      citySidewalkMat,
+      cityLampPoleMesh,
+      cityLampGlowMesh,
       cityBlocksMesh,
       cityBlocksMat,
       citySetbacksMesh,
@@ -2946,6 +3111,7 @@ export class Maps3DScene {
     st.cityWindowsMesh.visible = winGlow > 0.05;
     lerpHexIntoColor(palA.parkHex, palB.parkHex, blendT, st.cityParksMat.color);
     lerpHexIntoColor(palA.treeFoliageHex, palB.treeFoliageHex, blendT, st.cityTreesMat.color);
+    lerpHexIntoColor(palA.shoulderHex, palB.shoulderHex, blendT, st.citySidewalkMat.color);
 
     // Highway materials
     lerpHexIntoColor(palA.overpassHex, palB.overpassHex, blendT, st.overpassDeckMat.color);
@@ -2958,7 +3124,8 @@ export class Maps3DScene {
     lerpHexIntoColor(palA.riverBankHex, palB.riverBankHex, blendT, st.riverBankMat.color);
     lerpHexIntoColor(palA.hillHex, palB.hillHex, blendT, st.countryHillsMat.color);
     lerpHexIntoColor(palA.hillTopHex, palB.hillTopHex, blendT, st.countryHillCapsMat.color);
-    lerpHexIntoColor(palA.treeFoliageHex, palB.treeFoliageHex, blendT, st.countryTreesCrownMat.color);
+    const treeLightTint = nightFactor > 0.5 ? 0xd8ead8 : 0xffffff;
+    st.countryTreesCrownMat.color.setHex(treeLightTint);
     lerpHexIntoColor(palA.fenceHex, palB.fenceHex, blendT, st.countryFenceMat.color);
     lerpHexIntoColor(palA.barnHex, palB.barnHex, blendT, st.countryBarnBodyMat.color);
     lerpHexIntoColor(palA.barnRoofHex, palB.barnRoofHex, blendT, st.countryBarnRoofMat.color);
@@ -2966,9 +3133,8 @@ export class Maps3DScene {
     st.countryBarnWindowMat.opacity = Math.min(0.92, winGlow * 1.15);
 
     const headIntensity = lerpNum(palA.headlightIntensity, palB.headlightIntensity, blendT);
-    st.carHeadlightBeamMat.opacity = headIntensity * 0.24;
-    st.carHeadlightLeft.visible = headIntensity > 0.05;
-    st.carHeadlightRight.visible = headIntensity > 0.05;
+    st.carHeadlightBeamMat.opacity = headIntensity * (st.carHeadlightBeamMat.map ? 0.72 : 0.14);
+    st.headlightPoolMesh.visible = headIntensity > 0.05;
   }
 
   private updateRibbons2DXZ(
@@ -2979,7 +3145,13 @@ export class Maps3DScene {
   ): void {
     const roadHalfW = this.curRoadHalfW;
     const shoulderExtraW = this.curShoulderExtraW;
-    const routeHalfW = this.curRouteHalfW;
+    const routeHalfW = Math.max(this.curRouteHalfW, roadHalfW * 0.28);
+    const routeCoreHalfW = Math.max(routeHalfW * 0.44, roadHalfW * 0.13);
+
+    st.shoulderMesh.visible = true;
+    st.roadMesh.visible = true;
+    st.routeMesh.visible = true;
+    st.routeCoreMesh.visible = true;
 
     const fill = (
       pos: Float32Array,
@@ -3008,16 +3180,16 @@ export class Maps3DScene {
       }
     };
 
-    fill(st.shoulderPosArr, roadHalfW + shoulderExtraW, 0.01);
+    fill(st.shoulderPosArr, roadHalfW + shoulderExtraW, 0.010);
     (st.shoulderGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
 
     fill(st.roadPosArr, roadHalfW, 0.032);
     (st.roadGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
 
-    fill(st.routePosArr, routeHalfW, 0.068);
+    fill(st.routePosArr, routeHalfW, 0.082);
     (st.routeGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
 
-    fill(st.routeCorePosArr, routeHalfW * 0.44, 0.084);
+    fill(st.routeCorePosArr, routeCoreHalfW, 0.104);
     (st.routeCoreGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
 
     if (biome === 'countryside') {
@@ -3129,15 +3301,145 @@ export class Maps3DScene {
       }
     }
 
-    const CELL_STEP = 14.0;
-    const baseGx = Math.round(this.smoothedCarX / CELL_STEP);
-    const baseGz = Math.round(this.smoothedCarZ / CELL_STEP);
-
     let blockIdx = 0;
     let setbackIdx = 0;
     let winIdx = 0;
     let parkIdx = 0;
     let treeIdx = 0;
+    let sidewalkIdx = 0;
+    let lampIdx = 0;
+
+    // Continuous spline-following roadside sidewalks, streetlamps, pocket parks & setback buildings (eliminates empty voids along avenues & bends)
+    const ROADSIDE_STEP = 9.0;
+    const baseRoadSlot = Math.floor(Math.max(0, travel - 18) / ROADSIDE_STEP);
+    for (let slot = 0; slot < 20; slot++) {
+      const slotId = baseRoadSlot + slot;
+      const s = slotId * ROADSIDE_STEP;
+      route.sampleAt(s, this.tmpRouteSample);
+      const rx = -this.tmpRouteSample.tz;
+      const rz = this.tmpRouteSample.tx;
+      const yaw = -this.tmpRouteSample.heading;
+
+      for (let side = -1; side <= 1; side += 2) {
+        if (sidewalkIdx < CITY_SIDEWALK_COUNT) {
+          this.dummy.position.set(
+            this.tmpRouteSample.x + rx * side * (roadHalfW + 1.15),
+            0.024,
+            this.tmpRouteSample.z + rz * side * (roadHalfW + 1.15)
+          );
+          this.dummy.rotation.set(0, yaw, 0);
+          this.dummy.scale.set(1, 1, 1);
+          this.dummy.updateMatrix();
+          st.citySidewalkMesh.setMatrixAt(sidewalkIdx++, this.dummy.matrix);
+        }
+
+        if ((slotId & 1) === 0 && lampIdx < CITY_LAMP_COUNT) {
+          const lx = this.tmpRouteSample.x + rx * side * (roadHalfW + 1.65);
+          const lz = this.tmpRouteSample.z + rz * side * (roadHalfW + 1.65);
+          this.dummy.position.set(lx, 1.4, lz);
+          this.dummy.rotation.set(0, yaw, 0);
+          this.dummy.scale.set(1, 1, 1);
+          this.dummy.updateMatrix();
+          st.cityLampPoleMesh.setMatrixAt(lampIdx, this.dummy.matrix);
+
+          this.dummy.position.set(lx - rx * side * 0.25, 2.82, lz - rz * side * 0.25);
+          this.dummy.updateMatrix();
+          st.cityLampGlowMesh.setMatrixAt(lampIdx, this.dummy.matrix);
+          lampIdx++;
+        }
+
+        const rh = hashUint(Math.imul(slotId, 2654435761) ^ (side > 0 ? 0x517cc1b7 : 0x27d4eb2f));
+        const buildingLat = roadHalfW + 6.4 + (((rh >> 3) & 3) * 0.65);
+        const bx = this.tmpRouteSample.x + rx * side * buildingLat;
+        const bz = this.tmpRouteSample.z + rz * side * buildingLat;
+        const routeDistSq = this.minDistSqToRoute(bx, bz);
+        const sightDistSq = pointToSegmentDistSq2D(
+          bx,
+          bz,
+          camX,
+          camZ,
+          this.smoothedCarX,
+          this.smoothedCarZ
+        );
+        if (routeDistSq < (roadHalfW + 3.2) * (roadHalfW + 3.2) || sightDistSq < 7.2 * 7.2) {
+          continue;
+        }
+
+        if (rh % 5 === 0 && parkIdx < CITY_PARK_COUNT) {
+          this.dummy.position.set(bx, 0.05, bz);
+          this.dummy.rotation.set(0, yaw, 0);
+          this.dummy.scale.set(0.75, 1, 0.78);
+          this.dummy.updateMatrix();
+          st.cityParksMesh.setMatrixAt(parkIdx++, this.dummy.matrix);
+
+          for (let t = 0; t < 2 && treeIdx < CITY_TREE_COUNT; t++) {
+            const ox = (t === 0 ? -1.4 : 1.5);
+            const oz = (t === 0 ? -1.6 : 1.6);
+            const tx = bx + rx * ox + this.tmpRouteSample.tx * oz;
+            const tz = bz + rz * ox + this.tmpRouteSample.tz * oz;
+            const ts = 0.84 + (((rh >> (t * 4)) & 3) * 0.14);
+            this.dummy.position.set(tx, 0.45 * ts, tz);
+            this.dummy.rotation.set(0, 0, 0);
+            this.dummy.scale.set(ts, ts, ts);
+            this.dummy.updateMatrix();
+            st.cityTreeTrunksMesh.setMatrixAt(treeIdx, this.dummy.matrix);
+
+            this.dummy.position.set(tx, 1.38 * ts, tz);
+            this.dummy.scale.set(ts, ts * 1.15, ts);
+            this.dummy.updateMatrix();
+            st.cityTreesMesh.setMatrixAt(treeIdx, this.dummy.matrix);
+            treeIdx++;
+          }
+        } else if (blockIdx < CITY_BLOCK_COUNT) {
+          const bw = 5.4 + ((rh & 7) / 7) * 2.2;
+          const bd = 5.8 + (((rh >> 4) & 7) / 7) * 2.4;
+          const bh = 4.2 + (((rh >> 8) & 31) / 31) * 9.8;
+
+          this.dummy.position.set(bx, bh * 0.5, bz);
+          this.dummy.rotation.set(0, yaw, 0);
+          this.dummy.scale.set(bw, bh, bd);
+          this.dummy.updateMatrix();
+          st.cityBlocksMesh.setMatrixAt(blockIdx, this.dummy.matrix);
+
+          let roofW = bw;
+          let roofD = bd;
+          let topH = bh;
+          if (bh > 6.8 && setbackIdx < CITY_BLOCK_COUNT) {
+            const setbackH = bh * (0.26 + (((rh >> 12) & 7) / 7) * 0.16);
+            roofW = bw * 0.66;
+            roofD = bd * 0.66;
+            this.dummy.position.set(bx, bh + setbackH * 0.5, bz);
+            this.dummy.rotation.set(0, yaw, 0);
+            this.dummy.scale.set(roofW, setbackH, roofD);
+            this.dummy.updateMatrix();
+            st.citySetbacksMesh.setMatrixAt(setbackIdx++, this.dummy.matrix);
+            topH = bh + setbackH;
+          }
+
+          this.dummy.position.set(bx, topH + 0.13, bz);
+          this.dummy.rotation.set(0, yaw, 0);
+          this.dummy.scale.set(roofW, 1.0, roofD);
+          this.dummy.updateMatrix();
+          st.cityRoofsMesh.setMatrixAt(blockIdx, this.dummy.matrix);
+          blockIdx++;
+
+          if (winIdx < CITY_WINDOW_COUNT && (rh & 3) !== 0) {
+            const wy = 2.4 + ((rh >> 14) & 3) * 0.85;
+            if (wy < bh - 1.0) {
+              this.dummy.position.set(bx, wy, bz);
+              this.dummy.rotation.set(0, yaw, 0);
+              this.dummy.scale.set(bw, 1.0, bd);
+              this.dummy.updateMatrix();
+              st.cityWindowsMesh.setMatrixAt(winIdx++, this.dummy.matrix);
+            }
+          }
+        }
+      }
+    }
+
+    const CELL_STEP = 14.0;
+    const baseGx = Math.round(this.smoothedCarX / CELL_STEP);
+    const baseGz = Math.round(this.smoothedCarZ / CELL_STEP);
 
     for (let gxOff = -CITY_GRID_RADIUS; gxOff <= CITY_GRID_RADIUS; gxOff++) {
       for (let gzOff = -CITY_GRID_RADIUS; gzOff <= CITY_GRID_RADIUS; gzOff++) {
@@ -3155,7 +3457,7 @@ export class Maps3DScene {
           this.smoothedCarX,
           this.smoothedCarZ
         );
-        if (minRouteDistSq < 11.4 * 11.4 || sightDistSq < 8.4 * 8.4) continue;
+        if (minRouteDistSq < 13.8 * 13.8 || sightDistSq < 8.4 * 8.4) continue;
 
         const h = hashUint(Math.imul(gx, 73856093) ^ Math.imul(gz, 19349663));
         const isPark = h % 6 === 0 && parkIdx < CITY_PARK_COUNT;
@@ -3231,6 +3533,13 @@ export class Maps3DScene {
     this.dummy.rotation.set(0, 0, 0);
     this.dummy.scale.set(0.01, 0.01, 0.01);
     this.dummy.updateMatrix();
+    for (let i = sidewalkIdx; i < CITY_SIDEWALK_COUNT; i++) {
+      st.citySidewalkMesh.setMatrixAt(i, this.dummy.matrix);
+    }
+    for (let i = lampIdx; i < CITY_LAMP_COUNT; i++) {
+      st.cityLampPoleMesh.setMatrixAt(i, this.dummy.matrix);
+      st.cityLampGlowMesh.setMatrixAt(i, this.dummy.matrix);
+    }
     for (let i = blockIdx; i < CITY_BLOCK_COUNT; i++) {
       st.cityBlocksMesh.setMatrixAt(i, this.dummy.matrix);
       st.cityRoofsMesh.setMatrixAt(i, this.dummy.matrix);
@@ -3256,6 +3565,9 @@ export class Maps3DScene {
       st.trafficGlowMesh.setMatrixAt(i, this.dummy.matrix);
     }
 
+    st.citySidewalkMesh.instanceMatrix.needsUpdate = true;
+    st.cityLampPoleMesh.instanceMatrix.needsUpdate = true;
+    st.cityLampGlowMesh.instanceMatrix.needsUpdate = true;
     st.cityBlocksMesh.instanceMatrix.needsUpdate = true;
     st.citySetbacksMesh.instanceMatrix.needsUpdate = true;
     st.cityRoofsMesh.instanceMatrix.needsUpdate = true;
@@ -3530,7 +3842,7 @@ export class Maps3DScene {
   ): void {
     const roadHalfW = BIOME_CAMERA_SPECS.countryside.roadHalfW;
 
-    // 1. Scattered paddock fence clusters set back in meadows (replaces repetitive tunnel)
+    // 1. Paddock fence clusters strictly outside road shoulder (|offset| > roadHalfW + 2.2) & flush with terrain
     const fenceStep = 4.0;
     const baseFence = Math.floor(Math.max(0, travel - ROAD_LOOK_BACK) / fenceStep);
     let fenceIdx = 0;
@@ -3546,20 +3858,19 @@ export class Maps3DScene {
       const yaw = -this.tmpRouteSample.heading;
       const fh = hashUint(Math.imul(Math.floor(slotId / 9), 2654435761));
       const side = (fh & 1) === 0 ? -1 : 1;
-      const fenceOff = roadHalfW + 2.15 + (((fh >> 2) & 3) * 0.45);
+      const fenceOff = roadHalfW + 2.55 + (((fh >> 2) & 3) * 0.45);
+      const fx = this.tmpRouteSample.x + rx * side * fenceOff;
+      const fz = this.tmpRouteSample.z + rz * side * fenceOff;
+      const fenceGroundY = sampleTerrainHeight(fx, fz, roadHalfW, fenceOff);
 
-      this.dummy.position.set(
-        this.tmpRouteSample.x + rx * side * fenceOff,
-        0.29,
-        this.tmpRouteSample.z + rz * side * fenceOff
-      );
+      this.dummy.position.set(fx, fenceGroundY + 0.29, fz);
       this.dummy.rotation.set(0, yaw, 0);
       this.dummy.scale.set(1, 1, 1);
       this.dummy.updateMatrix();
       st.countryFenceMesh.setMatrixAt(fenceIdx++, this.dummy.matrix);
     }
 
-    // 2. Layered sage-green meadows, rolling smooth dome hills, tree clusters & cozy cottages
+    // 2. Two-pass zero-GC layout: Pass 1 places hill domes (> roadHalfW + 14.0), Pass 2 seats meadows/cottages/trees flush on terrain
     const CELL_STEP = 16.5;
     const baseGx = Math.round(this.smoothedCarX / CELL_STEP);
     const baseGz = Math.round(this.smoothedCarZ / CELL_STEP);
@@ -3568,6 +3879,8 @@ export class Maps3DScene {
     let treeIdx = 0;
     let barnIdx = 0;
 
+    // Pass 1: Place rolling dome hills outside roadHalfW + 14.0 and record footprints
+    const hillClearSq = (roadHalfW + 14.2) * (roadHalfW + 14.2);
     for (let gxOff = -6; gxOff <= 6; gxOff++) {
       for (let gzOff = -6; gzOff <= 6; gzOff++) {
         const gx = baseGx + gxOff;
@@ -3586,8 +3899,85 @@ export class Maps3DScene {
           this.smoothedCarX,
           this.smoothedCarZ
         );
+        if (minRouteDistSq < hillClearSq || minRiverDistSq < 7.2 * 7.2 || sightDistSq < 8.5 * 8.5) {
+          continue;
+        }
+        const kindMod = h % 10;
+        if (kindMod >= 1 && kindMod <= 4 && hillIdx < COUNTRY_HILL_COUNT) {
+          const rad = 6.8 + (((h >> 8) & 15) / 15) * 6.0;
+          const hh = 2.0 + (((h >> 12) & 15) / 15) * 2.9;
+          const aspectX = 0.85 + (((h >> 4) & 7) / 7) * 0.45;
+          const hillGroundY = sampleTerrainHeight(wx, wz, roadHalfW, Math.sqrt(minRouteDistSq));
 
-        // Layered sage meadow patches outside the asphalt road & river ribbon
+          this.countryHillX[hillIdx] = wx;
+          this.countryHillZ[hillIdx] = wz;
+          this.countryHillR[hillIdx] = rad * Math.max(1.0, aspectX);
+
+          this.dummy.position.set(wx, hillGroundY - 0.12, wz);
+          this.dummy.rotation.set(0, (h & 7) * 0.5, 0);
+          this.dummy.scale.set(rad * aspectX, hh, rad);
+          this.dummy.updateMatrix();
+          st.countryHillsMesh.setMatrixAt(hillIdx, this.dummy.matrix);
+
+          this.dummy.position.set(
+            wx + ((h & 1) === 0 ? 1 : -1) * rad * 0.34,
+            hillGroundY - 0.14,
+            wz + (((h >> 2) & 1) === 0 ? 1 : -1) * rad * 0.28
+          );
+          this.dummy.scale.set(rad * 0.72, hh * 0.78, rad * 0.82);
+          this.dummy.updateMatrix();
+          st.countryHillCapsMesh.setMatrixAt(hillIdx, this.dummy.matrix);
+          hillIdx++;
+
+          // Lush Apple Maps green tree cluster skirting hill lower slope
+          for (let t = 0; t < 3 && treeIdx < COUNTRY_TREE_COUNT; t++) {
+            const ox = t === 0 ? -0.52 * rad : t === 1 ? 0.48 * rad : 0.12 * rad;
+            const oz = t === 0 ? 0.42 * rad : t === 1 ? -0.44 * rad : 0.58 * rad;
+            const tx = wx + ox;
+            const tz = wz + oz;
+            const tRouteSq = this.minDistSqToRoute(tx, tz);
+            if (tRouteSq < (roadHalfW + 5.8) * (roadHalfW + 5.8)) continue;
+            const tGroundY = sampleTerrainHeight(tx, tz, roadHalfW, Math.sqrt(tRouteSq)) + hh * 0.18;
+            const ts = 0.88 + (((h >> (t * 4 + 14)) & 3) * 0.22);
+            this.dummy.position.set(tx, tGroundY + 0.52 * ts, tz);
+            this.dummy.rotation.set(0, 0, 0);
+            this.dummy.scale.set(ts, ts, ts);
+            this.dummy.updateMatrix();
+            st.countryTreesTrunk.setMatrixAt(treeIdx, this.dummy.matrix);
+
+            this.dummy.position.set(tx, tGroundY + 1.48 * ts, tz);
+            this.dummy.scale.set(ts * 1.18, ts * 1.24, ts * 1.18);
+            this.dummy.updateMatrix();
+            st.countryTreesCrown.setMatrixAt(treeIdx, this.dummy.matrix);
+            treeIdx++;
+          }
+        }
+      }
+    }
+
+    // Pass 2: Meadows, cottages (strictly outside hill footprints) & rounded tree clusters seated flush on terrain
+    for (let gxOff = -6; gxOff <= 6; gxOff++) {
+      for (let gzOff = -6; gzOff <= 6; gzOff++) {
+        const gx = baseGx + gxOff;
+        const gz = baseGz + gzOff;
+        const h = hashUint(Math.imul(gx, 73856093) ^ Math.imul(gz, 19349663));
+        const wx = gx * CELL_STEP + (((h & 15) / 15) - 0.5) * 4.0;
+        const wz = gz * CELL_STEP + ((((h >> 4) & 15) / 15) - 0.5) * 4.0;
+
+        const minRouteDistSq = this.minDistSqToRoute(wx, wz);
+        const minRouteDist = Math.sqrt(minRouteDistSq);
+        const minRiverDistSq = this.minDistSqToRiver(wx, wz);
+        const sightDistSq = pointToSegmentDistSq2D(
+          wx,
+          wz,
+          camX,
+          camZ,
+          this.smoothedCarX,
+          this.smoothedCarZ
+        );
+
+        const groundY = sampleTerrainHeight(wx, wz, roadHalfW, minRouteDist);
+
         if (
           meadowIdx < COUNTRY_MEADOW_COUNT &&
           minRouteDistSq > 7.4 * 7.4 &&
@@ -3596,16 +3986,15 @@ export class Maps3DScene {
         ) {
           const mw = 5.8 + (((h >> 6) & 7) / 7) * 5.8;
           const md = 5.4 + (((h >> 9) & 7) / 7) * 5.6;
-          this.dummy.position.set(wx, 0.008, wz);
+          this.dummy.position.set(wx, groundY + 0.008, wz);
           this.dummy.rotation.set(0, ((h >> 12) & 7) * 0.45, 0);
           this.dummy.scale.set(mw, 1, md);
           this.dummy.updateMatrix();
           st.countryMeadowsMesh.setMatrixAt(meadowIdx++, this.dummy.matrix);
         }
 
-        // Keep road, river channel, and camera sightline clear of tall obstacles
         if (
-          minRouteDistSq < 10.6 * 10.6 ||
+          minRouteDistSq < (roadHalfW + 6.4) * (roadHalfW + 6.4) ||
           minRiverDistSq < 6.4 * 6.4 ||
           sightDistSq < 8.0 * 8.0
         ) {
@@ -3614,82 +4003,57 @@ export class Maps3DScene {
 
         const kindMod = h % 10;
         if (kindMod === 0 && barnIdx < COUNTRY_COTTAGE_COUNT && minRouteDistSq > 14.5 * 14.5) {
-          const yaw = (((h >> 8) & 15) / 15) * Math.PI * 2;
-          const bs = 0.92 + (((h >> 12) & 7) / 7) * 0.35;
-          this.dummy.position.set(wx, 0.95 * bs, wz);
-          this.dummy.rotation.set(0, yaw, 0);
-          this.dummy.scale.set(bs, bs, bs);
-          this.dummy.updateMatrix();
-          st.countryBarnBodyMesh.setMatrixAt(barnIdx, this.dummy.matrix);
-
-          this.dummy.position.set(wx, 2.48 * bs, wz);
-          this.dummy.scale.set(bs, bs, bs);
-          this.dummy.updateMatrix();
-          st.countryBarnRoofMesh.setMatrixAt(barnIdx, this.dummy.matrix);
-
-          this.dummy.position.set(wx, 1.05 * bs, wz);
-          this.dummy.scale.set(bs, bs, bs);
-          this.dummy.updateMatrix();
-          st.countryBarnWindowMesh.setMatrixAt(barnIdx, this.dummy.matrix);
-          barnIdx++;
-        } else if (kindMod <= 4 && hillIdx < COUNTRY_HILL_COUNT && minRouteDistSq > 16.5 * 16.5) {
-          // Varied rolling dome hills with organic secondary shoulder ridge
-          const rad = 6.8 + (((h >> 8) & 15) / 15) * 6.2;
-          const hh = 2.1 + (((h >> 12) & 15) / 15) * 3.1;
-          const aspectX = 0.85 + (((h >> 4) & 7) / 7) * 0.45;
-          this.dummy.position.set(wx, -0.15, wz);
-          this.dummy.rotation.set(0, (h & 7) * 0.5, 0);
-          this.dummy.scale.set(rad * aspectX, hh, rad);
-          this.dummy.updateMatrix();
-          st.countryHillsMesh.setMatrixAt(hillIdx, this.dummy.matrix);
-
-          this.dummy.position.set(
-            wx + ((h & 1) === 0 ? 1 : -1) * rad * 0.34,
-            -0.18,
-            wz + (((h >> 2) & 1) === 0 ? 1 : -1) * rad * 0.28
-          );
-          this.dummy.scale.set(rad * 0.72, hh * 0.78, rad * 0.82);
-          this.dummy.updateMatrix();
-          st.countryHillCapsMesh.setMatrixAt(hillIdx, this.dummy.matrix);
-          hillIdx++;
-
-          // Scattered tree cluster perched cleanly on lower meadow skirt of hill
-          for (let t = 0; t < 2 && treeIdx < COUNTRY_TREE_COUNT; t++) {
-            const tx = wx + (t === 0 ? -0.45 : 0.42) * rad;
-            const tz = wz + (t === 0 ? 0.36 : -0.38) * rad;
-            if (this.minDistSqToRoute(tx, tz) < 8.6 * 8.6) continue;
-            const ts = 0.88 + (((h >> (t * 4 + 16)) & 3) * 0.20);
-            this.dummy.position.set(tx, 0.52 * ts + hh * 0.28, tz);
-            this.dummy.rotation.set(0, 0, 0);
-            this.dummy.scale.set(ts, ts, ts);
-            this.dummy.updateMatrix();
-            st.countryTreesTrunk.setMatrixAt(treeIdx, this.dummy.matrix);
-
-            this.dummy.position.set(tx, 1.48 * ts + hh * 0.28, tz);
-            this.dummy.scale.set(ts * 1.15, ts * 1.22, ts * 1.15);
-            this.dummy.updateMatrix();
-            st.countryTreesCrown.setMatrixAt(treeIdx, this.dummy.matrix);
-            treeIdx++;
+          let overlapsHill = false;
+          for (let hi = 0; hi < hillIdx; hi++) {
+            const dx = wx - this.countryHillX[hi];
+            const dz = wz - this.countryHillZ[hi];
+            const clearR = this.countryHillR[hi] + 4.5;
+            if (dx * dx + dz * dz < clearR * clearR) {
+              overlapsHill = true;
+              break;
+            }
           }
-        } else if (treeIdx < COUNTRY_TREE_COUNT) {
-          const clusterCount = 2 + (h & 1);
+          if (!overlapsHill) {
+            const yaw = (((h >> 8) & 15) / 15) * Math.PI * 2;
+            const bs = 0.92 + (((h >> 12) & 7) / 7) * 0.35;
+            this.dummy.position.set(wx, groundY + 0.95 * bs, wz);
+            this.dummy.rotation.set(0, yaw, 0);
+            this.dummy.scale.set(bs, bs, bs);
+            this.dummy.updateMatrix();
+            st.countryBarnBodyMesh.setMatrixAt(barnIdx, this.dummy.matrix);
+
+            this.dummy.position.set(wx, groundY + 2.48 * bs, wz);
+            this.dummy.scale.set(bs, bs, bs);
+            this.dummy.updateMatrix();
+            st.countryBarnRoofMesh.setMatrixAt(barnIdx, this.dummy.matrix);
+
+            this.dummy.position.set(wx, groundY + 1.05 * bs, wz);
+            this.dummy.scale.set(bs, bs, bs);
+            this.dummy.updateMatrix();
+            st.countryBarnWindowMesh.setMatrixAt(barnIdx, this.dummy.matrix);
+            barnIdx++;
+          }
+        } else if ((kindMod > 4 || kindMod === 0) && treeIdx < COUNTRY_TREE_COUNT) {
+          const clusterCount = 3 + (h & 1);
           for (let t = 0; t < clusterCount && treeIdx < COUNTRY_TREE_COUNT; t++) {
-            const ox = (((h >> (t * 4)) & 7) - 3.5) * 1.3;
-            const oz = (((h >> (t * 4 + 10)) & 7) - 3.5) * 1.3;
+            const ox = (((h >> (t * 4)) & 7) - 3.5) * 1.15;
+            const oz = (((h >> (t * 4 + 9)) & 7) - 3.5) * 1.15;
             const tx = wx + ox;
             const tz = wz + oz;
-            if (this.minDistSqToRoute(tx, tz) < 7.8 * 7.8 || this.minDistSqToRiver(tx, tz) < 5.6 * 5.6) {
+            const tRouteSq = this.minDistSqToRoute(tx, tz);
+            if (tRouteSq < (roadHalfW + 5.0) * (roadHalfW + 5.0) || this.minDistSqToRiver(tx, tz) < 5.6 * 5.6) {
               continue;
             }
-            const ts = 0.90 + (((h >> (t * 3 + 18)) & 3) * 0.24);
-            this.dummy.position.set(tx, 0.5 * ts, tz);
+            const tGroundY = sampleTerrainHeight(tx, tz, roadHalfW, Math.sqrt(tRouteSq));
+            const ts = 0.88 + (((h >> (t * 3 + 16)) & 3) * 0.24);
+            this.dummy.position.set(tx, tGroundY + 0.5 * ts, tz);
             this.dummy.rotation.set(0, 0, 0);
             this.dummy.scale.set(ts, ts, ts);
             this.dummy.updateMatrix();
             st.countryTreesTrunk.setMatrixAt(treeIdx, this.dummy.matrix);
 
-            this.dummy.position.set(tx, 1.50 * ts, tz);
-            this.dummy.scale.set(ts * 1.16, ts * 1.22, ts * 1.16);
+            this.dummy.position.set(tx, tGroundY + 1.50 * ts, tz);
+            this.dummy.scale.set(ts * 1.18, ts * 1.24, ts * 1.18);
             this.dummy.updateMatrix();
             st.countryTreesCrown.setMatrixAt(treeIdx, this.dummy.matrix);
             treeIdx++;
@@ -3786,8 +4150,14 @@ export class Maps3DScene {
     const bounceY = reduceMotion
       ? 0
       : Math.abs(Math.sin(timeSeconds * 8.0)) * 0.025 + this.beatPulse * 0.045;
-    st.carGroup.position.set(this.smoothedCarX, 0.04 + bounceY, this.smoothedCarZ);
-    st.carGroup.rotation.set(0, -this.smoothedCarHeading, this.smoothedCarBank);
+    const targetPitch = reduceMotion ? 0 : Math.min(0.035, this.beatPulse * 0.024);
+    this.smoothedCarPitch += (targetPitch - this.smoothedCarPitch) * carRate;
+
+    // Grounded carGroup (yaw only, wheels/halo stay flush at y=0) + carBodyPivot for suspension roll/pitch
+    st.carGroup.position.set(this.smoothedCarX, 0, this.smoothedCarZ);
+    st.carGroup.rotation.set(0, -this.smoothedCarHeading, 0);
+    st.carBodyPivot.position.set(0, bounceY, 0);
+    st.carBodyPivot.rotation.set(this.smoothedCarPitch, 0, this.smoothedCarBank * 0.55);
 
     // Blinking turn signals when approaching turn/curve
     const p = MAP_PALETTES[timeOfDay];
@@ -3807,11 +4177,14 @@ export class Maps3DScene {
     }
     st.carTaillightMat.color.copy(this.tmpColor);
 
-    // Orbiting 2.5D chase camera per biome + Portrait aspect widening + Split-View setViewOffset framing
+    // Orbiting 2.5D chase camera per biome + 16:9 landscape / 9:16 portrait framing + Split-View setViewOffset
     const aspect = width / Math.max(1, height);
     const portraitT = clamp01((0.85 - aspect) / 0.35);
-    const effDist = this.curCamDist * (1 + portraitT * 0.16);
-    const effHeight = this.curCamHeight * (1 + portraitT * 0.12);
+    const landscapeBoost = aspect > 1.35 ? Math.min(0.28, (aspect - 1.25) * 0.42) : 0;
+    const landscapeLift = aspect > 1.35 ? Math.min(0.22, (aspect - 1.25) * 0.32) : 0;
+    const effDist = this.curCamDist * (1 + portraitT * 0.16 + landscapeBoost);
+    const effHeight = this.curCamHeight * (1 + portraitT * 0.12 + landscapeLift);
+    const effLookAhead = this.curLookAhead * (aspect > 1.35 ? 0.86 : 1.0);
     const camFov = this.curCamFov + portraitT * 14 + (reduceMotion ? 0 : this.beatPulse * 1.35);
     if (Math.abs(st.camera.fov - camFov) > 0.05) {
       st.camera.fov = camFov;
@@ -3827,11 +4200,11 @@ export class Maps3DScene {
     const chaseTz = -Math.cos(this.chaseHeading);
     const camX = this.smoothedCarX - chaseTx * effDist;
     const camZ = this.smoothedCarZ - chaseTz * effDist;
-    route.sampleAt(travel + this.curLookAhead, this.tmpRouteSampleB);
+    route.sampleAt(travel + effLookAhead, this.tmpRouteSampleB);
     const lookX =
-      this.tmpRouteSampleB.x * 0.48 + (this.smoothedCarX + chaseTx * this.curLookAhead) * 0.52;
+      this.tmpRouteSampleB.x * 0.48 + (this.smoothedCarX + chaseTx * effLookAhead) * 0.52;
     const lookZ =
-      this.tmpRouteSampleB.z * 0.48 + (this.smoothedCarZ + chaseTz * this.curLookAhead) * 0.52;
+      this.tmpRouteSampleB.z * 0.48 + (this.smoothedCarZ + chaseTz * effLookAhead) * 0.52;
 
     st.camera.position.set(camX, effHeight, camZ);
     st.camera.lookAt(lookX, this.curLookY, lookZ);
@@ -3861,7 +4234,7 @@ export class Maps3DScene {
           const off = HIGHWAY_LANE_OFFSETS[l];
           this.dummy.position.set(
             this.tmpRouteSample.x + rx * off,
-            0.052,
+            0.056,
             this.tmpRouteSample.z + rz * off
           );
           this.dummy.rotation.set(0, yaw, 0);
@@ -3874,7 +4247,7 @@ export class Maps3DScene {
         const off = Math.max(0.75, this.curRoadHalfW - 0.24);
         this.dummy.position.set(
           this.tmpRouteSample.x - rx * off,
-          0.050,
+          0.056,
           this.tmpRouteSample.z - rz * off
         );
         this.dummy.rotation.set(0, yaw, 0);
@@ -3884,7 +4257,7 @@ export class Maps3DScene {
 
         this.dummy.position.set(
           this.tmpRouteSample.x + rx * off,
-          0.050,
+          0.056,
           this.tmpRouteSample.z + rz * off
         );
         this.dummy.updateMatrix();
@@ -3893,7 +4266,7 @@ export class Maps3DScene {
         const off = 1.75;
         this.dummy.position.set(
           this.tmpRouteSample.x - rx * off,
-          0.052,
+          0.056,
           this.tmpRouteSample.z - rz * off
         );
         this.dummy.rotation.set(0, yaw, 0);
@@ -3903,7 +4276,7 @@ export class Maps3DScene {
 
         this.dummy.position.set(
           this.tmpRouteSample.x + rx * off,
-          0.052,
+          0.056,
           this.tmpRouteSample.z + rz * off
         );
         this.dummy.updateMatrix();
@@ -3931,7 +4304,7 @@ export class Maps3DScene {
       route.sampleAt(Math.max(0, s), this.tmpRouteSample);
       const pulseScale = 0.88 + this.beatPulse * 0.22;
       const leadYaw = i >= 1 ? turnBiasSign * 0.14 * turnBiasStrength : 0;
-      this.dummy.position.set(this.tmpRouteSample.x, 0.098, this.tmpRouteSample.z);
+      this.dummy.position.set(this.tmpRouteSample.x, 0.128, this.tmpRouteSample.z);
       this.dummy.rotation.set(0, -this.tmpRouteSample.heading + leadYaw, 0);
       this.dummy.scale.set(pulseScale, 1, pulseScale);
       this.dummy.updateMatrix();
@@ -4516,10 +4889,10 @@ export class Maps3DScene {
       route.sampleAt(sAlong, this.tmpRouteSample);
       const rx = -this.tmpRouteSample.tz;
       const rz = this.tmpRouteSample.tx;
-      const sideOffset = m.sideSign * (camSpec.roadHalfW + 2.6);
+      const sideOffset = m.sideSign * (m.isExitBubble ? camSpec.roadHalfW + 1.35 : camSpec.roadHalfW + 2.2);
       const worldX = this.tmpRouteSample.x + rx * sideOffset;
       const worldZ = this.tmpRouteSample.z + rz * sideOffset;
-      const worldY = m.isExitBubble ? 2.6 : 2.1;
+      const worldY = m.isExitBubble ? 1.65 : 2.05;
 
       let sx = 0;
       let sy = 0;

@@ -9,8 +9,77 @@ import {
   extractMeasurementRig,
 } from './sqliteReader';
 import { getPlatformBridge, hasPlatformBridge } from '../platform/index';
+import type { DeviceAutoEqProfileBinding } from '../models/Settings';
 
 export { normalizeAutoEqCompact, extractMeasurementRig, scoreAutoEqMatch };
+
+export interface AudioDeviceDescriptor {
+  deviceId?: string;
+  label?: string;
+}
+
+/**
+ * Produces a deterministic persisted key for an audio output device,
+ * stripping OS-level "Default -" / "Communications -" prefixes so Bluetooth/USB devices match reliably.
+ */
+export function normalizeAudioDeviceKey(device: AudioDeviceDescriptor): string {
+  const rawLabel = typeof device?.label === 'string' ? device.label.trim() : '';
+  if (rawLabel) {
+    const cleaned = rawLabel
+      .replace(/^(?:default|communications)\s*[-–—:]\s*/i, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toLowerCase();
+    if (cleaned) return cleaned;
+  }
+  const rawId = typeof device?.deviceId === 'string' ? device.deviceId.trim().toLowerCase() : '';
+  return rawId || 'default';
+}
+
+/**
+ * Resolves the best stored per-device AutoEQ binding for a given audio output device.
+ */
+export function matchDeviceAutoEqBinding(
+  device: AudioDeviceDescriptor,
+  bindings: Record<string, DeviceAutoEqProfileBinding> | null | undefined
+): { deviceKey: string; binding: DeviceAutoEqProfileBinding } | null {
+  if (!bindings || typeof bindings !== 'object') return null;
+  const rawId = typeof device?.deviceId === 'string' ? device.deviceId.trim() : '';
+  if (rawId && bindings[rawId]) {
+    return { deviceKey: rawId, binding: bindings[rawId] };
+  }
+
+  const normalizedTarget = normalizeAudioDeviceKey(device);
+  const entries = Object.entries(bindings);
+
+  for (let i = 0; i < entries.length; i++) {
+    const [key, binding] = entries[i];
+    if (!binding) continue;
+    const normKey = normalizeAudioDeviceKey({ label: key });
+    if (key === normalizedTarget || normKey === normalizedTarget) {
+      return { deviceKey: key, binding };
+    }
+  }
+
+  // Fallback substring match for OS labels like "Headphones (Sony WH-1000XM4 Stereo)"
+  let best: { deviceKey: string; binding: DeviceAutoEqProfileBinding; len: number } | null = null;
+  if (normalizedTarget && normalizedTarget !== 'default' && normalizedTarget !== 'communications') {
+    for (let i = 0; i < entries.length; i++) {
+      const [key, binding] = entries[i];
+      if (!binding) continue;
+      const normKey = normalizeAudioDeviceKey({ label: key });
+      if (!normKey || normKey === 'default' || normKey === 'communications' || normKey.length < 4) {
+        continue;
+      }
+      if (normalizedTarget.includes(normKey) || normKey.includes(normalizedTarget)) {
+        if (!best || normKey.length > best.len) {
+          best = { deviceKey: key, binding, len: normKey.length };
+        }
+      }
+    }
+  }
+  return best ? { deviceKey: best.deviceKey, binding: best.binding } : null;
+}
 
 const getNodeBuiltin = (id: string): any => {
   try {

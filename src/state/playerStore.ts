@@ -79,8 +79,9 @@ export interface PlayerState {
   activeStreamQuality: string | null;
   activeStreamIsAtmos: boolean;
 
-  // Active AutoEQ headphone calibration profile
+  // Active AutoEQ headphone calibration profile & transient status toast
   activeAutoEqProfile: AutoEqProfile | null;
+  statusToast: { id: number; message: string } | null;
 
   // Practice / A-B Loop & Pitch-Preserving Speed
   playbackRate: number;
@@ -127,10 +128,12 @@ export interface PlayerActions {
   setAutoMixStatus: (active: boolean, targetTitle?: string | null) => void;
   setNowPlayingModalOpen: (open: boolean) => void;
 
-  // DSP bridges
+  // DSP bridges & transient toast
   setEqualizerBands: (gains: number[]) => void;
   loadAutoEqProfile: (profileName: string) => Promise<boolean>;
   setSpatialAudio: (enabled: boolean, width?: number) => void;
+  showStatusToast: (message: string, durationMs?: number) => void;
+  clearStatusToast: () => void;
 
   // Practice controls
   setPlaybackRate: (rate: number) => void;
@@ -403,6 +406,9 @@ const initialSanitizedPosMs = initialPlayer
     )
   : 0;
 
+let statusToastSeq = 0;
+let statusToastTimer: ReturnType<typeof setTimeout> | null = null;
+
 export const usePlayerStore = create<PlayerStore>((set, get) => ({
   currentTrack: initialPlayer?.currentTrack || null,
   playbackState: 'PAUSED',
@@ -424,6 +430,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   activeStreamIsAtmos: false,
 
   activeAutoEqProfile: null,
+  statusToast: null,
 
   playbackRate: 1.0,
   abLoop: { startMs: null, endMs: null, active: false, barCount: null },
@@ -1105,6 +1112,32 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
     if (audioEngine) {
       audioEngine.setSpatialAudio(enabled, width);
     }
+  },
+
+  showStatusToast: (message: string, durationMs = 3500) => {
+    const text = String(message || '').trim();
+    if (!text) return;
+    if (statusToastTimer) {
+      clearTimeout(statusToastTimer);
+      statusToastTimer = null;
+    }
+    const toastId = ++statusToastSeq;
+    set({ statusToast: { id: toastId, message: text } });
+    statusToastTimer = setTimeout(() => {
+      statusToastTimer = null;
+      if (get().statusToast?.id === toastId) {
+        set({ statusToast: null });
+      }
+    }, Math.max(800, durationMs));
+    (statusToastTimer as any)?.unref?.();
+  },
+
+  clearStatusToast: () => {
+    if (statusToastTimer) {
+      clearTimeout(statusToastTimer);
+      statusToastTimer = null;
+    }
+    set({ statusToast: null });
   },
 
   setPlaybackRate: (rate: number) => {

@@ -47,6 +47,7 @@ const {
   Spatial3DDepthStyle,
   Ship3DScene,
   Maps3DScene,
+  sampleTerrainHeight,
   resolveMapEnvironment,
   computeUnifiedLookaheadTurn,
   buildHighwayGantryDescriptor,
@@ -67,9 +68,11 @@ const {
 const {
   computeClipCropRect,
   computeClipCompositeLayout,
+  resolveClipMimeType,
   exportStylePresetJson,
   parseStylePresetJson,
 } = await import('../../src/lyricVisualizer/export/lyricClipExporter.ts');
+const { shiftLrcTimestamps, formatLrcTimestamp } = await import('../../src/state/lyricsStore.ts');
 
 const EXPECTED_12_STYLES = [
   'AppleMusicFlow',
@@ -2606,6 +2609,71 @@ describe('LyricVisualizer Rendering & 12 Consolidated Visual Styles', () => {
     const iosSrc = readFileSync(path.join(rootDir, 'src/lyricVisualizer/rendering/styles/iosTextingMotion.ts'), 'utf8');
     assert.ok(iosSrc.includes('tapbackClearance'), 'IosTextingMotion must reserve safe top clearance for tapback badges');
     assert.ok(iosSrc.includes('Math.min(4.5,'), 'IosTextingMotion entry tilt must stay gentle (<= 4.5 deg)');
+    assert.equal(iosSrc.includes('.roundRect('), false, 'IosTextingMotion must use drawRoundedRectPath instead of ctx.roundRect');
+
+    // 8. v1.3.8 2.5D Navigation Map terrain flattening, ribbon cull guard, 16:9 HUD non-collapse,
+    // LyricStageRenderer zero-GC reaction pool, clip MIME resolver & LRC timestamp nudger
+    assert.equal(sampleTerrainHeight(0, 0, 2.2, 0.5), 0, 'Road center terrain height must remain strictly flat (0)');
+    assert.equal(sampleTerrainHeight(0, 0, 2.2, 3.3), 0, 'Terrain inside roadHalfW + 1.2m apron must remain flat');
+    let outerElevation = 0;
+    for (let sx = 18; sx <= 54; sx += 6) {
+      for (let sz = 18; sz <= 54; sz += 6) {
+        outerElevation = Math.max(outerElevation, sampleTerrainHeight(sx, sz, 2.2, 18));
+      }
+    }
+    assert.ok(outerElevation > 0, 'Outer countryside hills must elevate smoothly above 0');
+
+    const mapSrc = readFileSync(path.join(rootDir, 'src/lyricVisualizer/rendering/maps3dScene.ts'), 'utf8');
+    for (const ribbonMesh of ['groundMesh', 'shoulderMesh', 'roadMesh', 'routeMesh', 'routeCoreMesh', 'riverBankMesh', 'riverMesh']) {
+      assert.ok(mapSrc.includes(`${ribbonMesh}.frustumCulled = false`), `${ribbonMesh} must disable frustum culling`);
+    }
+
+    // 16:9 Navigation Map HUD renders non-collapsed turn card & 3-column telemetry pill cleanly
+    const wideNavCanvas = createMockCanvas();
+    const wideNavRenderer = new LyricStageRenderer({ canvas: wideNavCanvas });
+    wideNavRenderer.resize(1280, 720, 1);
+    wideNavRenderer.setTrackMetadata(countryTrack);
+    wideNavRenderer.setLyrics(countryLyrics);
+    wideNavRenderer.setStyle('IosTextingMotion');
+    wideNavRenderer.setVariation('navigation-map');
+    wideNavRenderer.setContentInsetLeft(0);
+    wideNavRenderer.setSyncState({ timeSeconds: 1.4, activeLineIndex: 0, activeWordIndex: 0, wordProgress: 0.4, isInstrumentalGap: false });
+    wideNavCanvas.ctx2d.ops.length = 0;
+    assert.equal(wideNavRenderer.renderFrame(2200), true, '16:9 Navigation Map renders cleanly');
+    const wideTexts = wideNavCanvas.ctx2d.ops.filter((op) => Array.isArray(op) && op[0] === 'fillText').map((op) => String(op[1]));
+    assert.ok(wideTexts.some((t) => t.includes('SPEED')), '16:9 HUD telemetry pill must include SPEED column');
+    assert.ok(wideTexts.some((t) => t.includes('BPM')), '16:9 HUD telemetry pill must include BPM column');
+    assert.ok(wideTexts.some((t) => t.includes('Next: ')), '16:9 HUD turn card must show non-collapsed Next line');
+
+    // Zero-GC Live Party Reaction Particle Pool on LyricStageRenderer
+    wideNavRenderer.spawnReaction('🔥');
+    wideNavRenderer.spawnReaction('✨');
+    assert.equal(wideNavRenderer.getActiveReactionCount(), 2, 'Spawns party reactions into preallocated pool');
+    wideNavRenderer.renderFrame(2300);
+    wideNavCanvas.ctx2d.ops.length = 0;
+    wideNavRenderer.renderFrame(2316);
+    const rxTexts = wideNavCanvas.ctx2d.ops.filter((op) => Array.isArray(op) && op[0] === 'fillText').map((op) => String(op[1]));
+    assert.ok(rxTexts.includes('🔥') && rxTexts.includes('✨'), 'Active party reactions draw onto Canvas2D stage');
+    for (let stepMs = 2400; stepMs <= 6200; stepMs += 100) {
+      wideNavRenderer.renderFrame(stepMs);
+    }
+    assert.equal(wideNavRenderer.getActiveReactionCount(), 0, 'Party reactions expire cleanly after lifetime');
+    wideNavRenderer.dispose();
+
+    // Clip Export container selection & LRC Timestamp Nudger
+    assert.deepEqual(resolveClipMimeType(true, 'mp4'), { mimeType: 'video/mp4', extension: 'mp4' });
+    assert.deepEqual(resolveClipMimeType(false, 'webm'), { mimeType: 'video/webm', extension: 'webm' });
+    assert.equal(formatLrcTimestamp(-250), '[00:00.00]');
+    assert.equal(formatLrcTimestamp(65430), '[01:05.43]');
+    const sampleLrc = '[ti:Starlight]\n[00:01.00] Hello <00:01.20>world\n[00:02.50] Line two';
+    assert.equal(
+      shiftLrcTimestamps(sampleLrc, 500),
+      '[ti:Starlight]\n[00:01.50] Hello <00:01.70>world\n[00:03.00] Line two'
+    );
+    assert.equal(
+      shiftLrcTimestamps(sampleLrc, -1500),
+      '[ti:Starlight]\n[00:00.00] Hello <00:00.00>world\n[00:01.00] Line two'
+    );
     }
 
     renderer.dispose();

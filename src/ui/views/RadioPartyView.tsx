@@ -20,8 +20,12 @@ import {
   Crown,
   RefreshCw,
   AlertCircle,
+  Plus,
+  Search,
+  ChevronUp,
+  ListMusic,
 } from 'lucide-react';
-import { usePartyStore } from '../../services/PartySyncClient';
+import { usePartyStore, songToPartyTrack } from '../../services/PartySyncClient';
 import { MusicService } from '../../services/MusicService';
 import { usePlayerStore } from '../../state/playerStore';
 import { useQueueStore } from '../../state/queueStore';
@@ -88,7 +92,7 @@ const CURATED_STATIONS: RadioStation[] = [
   },
 ];
 
-const REACTION_EMOJIS = ['❤️', '🔥', '🎵', '✨', '🙌', '🤯'];
+const REACTION_EMOJIS = ['🔥', '❤️', '✨', '🎶', '🚀'];
 
 const TRANSPORT_OPTIONS: Array<{
   id: PartyTransportMode;
@@ -144,6 +148,7 @@ export const RadioPartyView: React.FC = memo(() => {
   const status = usePartyStore((s) => s.status);
   const partyCode = usePartyStore((s) => s.partyCode);
   const isHost = usePartyStore((s) => s.isHost);
+  const memberId = usePartyStore((s) => s.memberId);
   const nickname = usePartyStore((s) => s.nickname);
   const transportMode = usePartyStore((s) => s.transportMode);
   const relayUrl = usePartyStore((s) => s.relayUrl);
@@ -158,6 +163,7 @@ export const RadioPartyView: React.FC = memo(() => {
   const controlMode = usePartyStore((s) => s.controlMode);
   const participants = usePartyStore((s) => s.participants);
   const currentTrack = usePartyStore((s) => s.currentTrack);
+  const queue = usePartyStore((s) => s.queue);
   const chatMessages = usePartyStore((s) => s.chatMessages);
   const reactions = usePartyStore((s) => s.reactions);
   const error = usePartyStore((s) => s.error);
@@ -171,15 +177,21 @@ export const RadioPartyView: React.FC = memo(() => {
   const sendChat = usePartyStore((s) => s.sendChat);
   const sendReaction = usePartyStore((s) => s.sendReaction);
   const setControlMode = usePartyStore((s) => s.setControlMode);
+  const addToPartyQueue = usePartyStore((s) => s.addToPartyQueue);
+  const upvotePartyTrack = usePartyStore((s) => s.upvotePartyTrack);
 
   const settingsNickname = useSettingsStore((s) => s.settings['listenTogether.nickname']);
   const settingsServerUrl = useSettingsStore((s) => s.settings['listenTogether.serverUrl']);
 
   const [joinInput, setJoinInput] = useState('');
   const [chatInput, setChatInput] = useState('');
+  const [queueSearch, setQueueSearch] = useState('');
+  const [queueResults, setQueueResults] = useState<Song[]>([]);
+  const [isSearchingQueue, setIsSearchingQueue] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedLan, setCopiedLan] = useState(false);
 
+  const currentPlayerTrack = usePlayerStore((s) => s.currentTrack);
   const loadTrack = usePlayerStore((s) => s.loadTrack);
   const { setContextQueue } = useQueueStore();
 
@@ -196,7 +208,38 @@ export const RadioPartyView: React.FC = memo(() => {
 
   const isActiveRoom = status !== 'disconnected';
   const isBusy = status === 'connecting';
+  const canEditPartyQueue = controlMode === 'collaborative' || isHost;
   const badge = getStatusBadge(status);
+
+  const handleAddCurrentToPartyQueue = () => {
+    const pt = songToPartyTrack(currentPlayerTrack);
+    if (!pt || !canEditPartyQueue) return;
+    addToPartyQueue(pt);
+  };
+
+  const handleSearchQueue = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const query = queueSearch.trim();
+    if (!query || !canEditPartyQueue) return;
+    setIsSearchingQueue(true);
+    try {
+      const musicService = new MusicService();
+      const results = await musicService.search(query, 'songs');
+      const matches: Song[] = results.items
+        .filter((it: any) => !it.isAlbum && !it.isPlaylist && !it.isArtist && (it.videoId || it.id))
+        .slice(0, 5)
+        .map((it: any) => ({
+          ...it,
+          videoId: it.videoId || it.id,
+          artist: it.artist || it.subtitle || 'Unknown Artist',
+        }));
+      setQueueResults(matches);
+    } catch {
+      setQueueResults([]);
+    } finally {
+      setIsSearchingQueue(false);
+    }
+  };
 
   const handleCreateRoom = async () => {
     await createRoom({ transportMode, nickname, relayUrl, controlMode });
@@ -279,14 +322,14 @@ export const RadioPartyView: React.FC = memo(() => {
       <section className="acrylic-tile relative overflow-hidden rounded-3xl p-6 md:p-8 space-y-6">
         {/* Floating Reactions Overlay */}
         {reactions.length > 0 && (
-          <div className="pointer-events-none absolute right-6 top-6 flex gap-2 z-20">
+          <div className="pointer-events-none absolute right-6 top-6 flex flex-col-reverse gap-1.5 z-20">
             {reactions.slice(-6).map((rx) => (
               <div
                 key={rx.id}
-                className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/60 border border-white/15 backdrop-blur-md text-xs animate-bounce shadow-lg"
+                className="animate-party-float-up flex items-center gap-1.5 px-3 py-1 rounded-full bg-black/70 border border-white/20 backdrop-blur-md text-xs shadow-lg"
               >
-                <span>{rx.emoji}</span>
-                <span className="text-[10px] text-white/80 font-medium">{rx.senderName}</span>
+                <span className="text-sm">{rx.emoji}</span>
+                <span className="text-[10px] text-white/85 font-semibold">{rx.senderName}</span>
               </div>
             ))}
           </div>
@@ -632,6 +675,160 @@ export const RadioPartyView: React.FC = memo(() => {
                   <span>Send</span>
                 </button>
               </form>
+            </div>
+
+            {/* Collaborative Queue & Track Voting */}
+            <div className="lg:col-span-3 rounded-2xl bg-black/30 border border-white/10 p-4 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <ListMusic size={15} className="text-[#FA2D48]" />
+                  <span className="text-xs font-bold uppercase tracking-wider text-[#A1A1A6]">
+                    Collaborative Queue ({queue.tracks.length})
+                  </span>
+                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/5 border border-white/10 text-[#A1A1A6]">
+                    Sorted by votes
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleAddCurrentToPartyQueue}
+                  disabled={!currentPlayerTrack || !canEditPartyQueue}
+                  title={
+                    !canEditPartyQueue
+                      ? 'Host Only mode: host can switch to Collaborative Queue'
+                      : 'Add your currently loaded track to the party queue'
+                  }
+                  className="spring-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/15 disabled:opacity-40 disabled:cursor-not-allowed text-white text-[11px] font-bold cursor-pointer"
+                >
+                  <Plus size={12} />
+                  <span>Add Current Track</span>
+                </button>
+              </div>
+
+              <form onSubmit={handleSearchQueue} className="flex items-center gap-2">
+                <div className="relative flex-1">
+                  <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#8E8E93]" />
+                  <input
+                    type="text"
+                    value={queueSearch}
+                    onChange={(e) => setQueueSearch(e.target.value)}
+                    disabled={!canEditPartyQueue}
+                    placeholder={
+                      canEditPartyQueue
+                        ? 'Search a song to queue for the room...'
+                        : 'Collaborative Queue locked by Host-Only mode'
+                    }
+                    className="liquid-glass h-8 w-full pl-8 pr-3 rounded-full text-xs text-white placeholder-[#8E8E93] outline-none disabled:opacity-50"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={!canEditPartyQueue || isSearchingQueue || !queueSearch.trim()}
+                  className="spring-press h-8 px-3.5 rounded-full bg-white/10 hover:bg-white/20 disabled:opacity-40 text-white text-xs font-bold cursor-pointer"
+                >
+                  {isSearchingQueue ? 'Searching...' : 'Find'}
+                </button>
+              </form>
+
+              {queueResults.length > 0 && (
+                <div className="rounded-xl bg-white/5 border border-white/10 divide-y divide-white/5 overflow-hidden">
+                  {queueResults.map((song) => {
+                    const vid = song.videoId || song.id;
+                    return (
+                      <div
+                        key={vid}
+                        className="flex items-center justify-between gap-3 px-3 py-2 text-xs hover:bg-white/5"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-semibold text-white truncate">{song.title}</div>
+                          <div className="text-[11px] text-[#A1A1A6] truncate">{song.artist}</div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const pt = songToPartyTrack(song);
+                            if (pt) addToPartyQueue(pt);
+                            setQueueResults([]);
+                            setQueueSearch('');
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#FA2D48] hover:bg-[#e0263f] text-white text-[11px] font-bold shrink-0 cursor-pointer"
+                        >
+                          <Plus size={11} />
+                          <span>Add</span>
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {queue.tracks.length === 0 ? (
+                <div className="py-4 text-center text-xs text-[#8E8E93]">
+                  Party queue is empty — add the current track or search for a song above.
+                </div>
+              ) : (
+                <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
+                  {queue.tracks.map((track, idx) => {
+                    const votes = Array.isArray(track.upvotedBy)
+                      ? track.upvotedBy.length
+                      : track.upvotes || 0;
+                    const hasVoted = Boolean(memberId && track.upvotedBy?.includes(memberId));
+                    const requester = track.addedBy || track.requestedBy;
+                    return (
+                      <div
+                        key={track.videoId}
+                        className="flex items-center justify-between gap-3 px-3 py-2 rounded-xl bg-white/5 border border-white/5 text-xs"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span className="w-5 text-center font-mono text-[11px] text-[#8E8E93] shrink-0">
+                            {idx + 1}
+                          </span>
+                          {track.artworkUrl && (
+                            <img
+                              src={track.artworkUrl}
+                              alt={track.title}
+                              className="w-8 h-8 rounded-lg object-cover shrink-0"
+                            />
+                          )}
+                          <div className="min-w-0">
+                            <div className="font-semibold text-white truncate">{track.title}</div>
+                            <div className="flex items-center gap-2 text-[11px] text-[#A1A1A6] truncate">
+                              <span className="truncate">{track.artist}</span>
+                              {requester && (
+                                <span className="px-1.5 py-0.2 rounded-full bg-white/10 text-[10px] text-white/80 shrink-0">
+                                  Added by {requester}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => upvotePartyTrack(track.videoId)}
+                          disabled={!canEditPartyQueue}
+                          title={
+                            canEditPartyQueue
+                              ? hasVoted
+                                ? 'Remove your upvote'
+                                : 'Upvote track'
+                              : 'Host-Only mode: host can enable Collaborative Queue'
+                          }
+                          className={`spring-press inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-[11px] font-bold shrink-0 transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                            hasVoted
+                              ? 'bg-[#FA2D48]/25 border-[#FA2D48]/60 text-[#FA2D48]'
+                              : 'bg-white/5 hover:bg-white/15 border-white/10 text-white'
+                          }`}
+                        >
+                          <ChevronUp size={13} />
+                          <span>{votes}</span>
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
         )}

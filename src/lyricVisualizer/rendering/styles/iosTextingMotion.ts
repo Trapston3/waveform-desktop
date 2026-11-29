@@ -1592,7 +1592,7 @@ export class IosTextingMotionStyle implements ILyricVisualStyle {
       totalHeroLines = Math.max(1, curLine + 1);
     }
 
-    const bodyH = Math.max(Math.round(56 * hudScale), totalHeroLines * heroLineStep + bodyPadY * 2 - 4);
+    const bodyH = Math.max(Math.round(62 * hudScale), totalHeroLines * heroLineStep + bodyPadY * 2 - 4);
     const totalCardH = stripH + bodyH + subBarH;
 
     if (activeBubble) {
@@ -1694,9 +1694,9 @@ export class IosTextingMotionStyle implements ILyricVisualStyle {
       Boolean(frame.isInstrumentalGap);
 
     if (inGap || wordCount === 0) {
-      const artistSub = (frame.trackMetadata?.artist || frame.trackMetadata?.title || '').trim();
-      const instText = artistSub ? `♪ Instrumental · ${artistSub}` : '♪ Instrumental';
-      const instPillH = Math.round(34 * hudScale);
+      const artistSub = (frame.trackMetadata?.title || frame.trackMetadata?.artist || '').trim();
+      const instText = '♪ Instrumental';
+      const instPillH = Math.round(42 * hudScale);
       const instPillY = bodyTopY + (bodyH - instPillH) * 0.5;
       const instPillX = cardX + bodyPadX;
       const instPillW = bodyInnerW;
@@ -1719,7 +1719,7 @@ export class IosTextingMotionStyle implements ILyricVisualStyle {
             ? 0.55
             : 0.3 + 0.7 * Math.abs(Math.sin(frame.timeSeconds * 5.2 + b * 0.9));
         const amp = clamp01(0.24 + wave * (0.4 + (b < 2 ? bass : midE) * 0.6));
-        const bh = Math.max(4, Math.round(16 * hudScale * amp));
+        const bh = Math.max(4, Math.round(18 * hudScale * amp));
         ctx.fillStyle = b % 2 === 0 ? '#38bdf8' : '#0A84FF';
         drawRoundedRectPath(ctx, barBaseX + b * 5, barMidY - bh * 0.5, 3, bh, 1.5);
         ctx.fill();
@@ -1727,15 +1727,19 @@ export class IosTextingMotionStyle implements ILyricVisualStyle {
 
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      ctx.font = `700 ${Math.round(15.5 * hudScale)}px ${IOS_FONT_STACK}`;
       ctx.fillStyle = '#f8fafc';
       const textStartX = barBaseX + 28;
-      ctx.fillText(
-        instText,
-        textStartX,
-        barMidY + 0.5,
-        Math.max(80, instPillW - (textStartX - instPillX) - 12)
-      );
+      const maxInstTextW = Math.max(80, instPillW - (textStartX - instPillX) - 12);
+      if (artistSub) {
+        ctx.font = `700 ${Math.round(14.5 * hudScale)}px ${IOS_FONT_STACK}`;
+        ctx.fillText(instText, textStartX, barMidY - Math.round(7.5 * hudScale), maxInstTextW);
+        ctx.font = `500 ${Math.round(11.5 * hudScale)}px ${IOS_FONT_STACK}`;
+        ctx.fillStyle = 'rgba(203, 213, 225, 0.85)';
+        ctx.fillText(artistSub, textStartX, barMidY + Math.round(8.5 * hudScale), maxInstTextW);
+      } else {
+        ctx.font = `700 ${Math.round(15.5 * hudScale)}px ${IOS_FONT_STACK}`;
+        ctx.fillText(instText, textStartX, barMidY + 0.5, maxInstTextW);
+      }
     } else if (activeBubble && activeMeasured) {
       const textStartX = cardX + bodyPadX;
       const textStartY = bodyTopY + bodyPadY - 2;
@@ -1809,9 +1813,13 @@ export class IosTextingMotionStyle implements ILyricVisualStyle {
     ctx.textBaseline = 'middle';
     ctx.font = `700 ${Math.round(12.5 * hudScale)}px ${IOS_FONT_STACK}`;
     ctx.fillStyle = 'rgba(241, 245, 249, 0.88)';
+    const fallbackNext =
+      (frame.trackMetadata?.artist || '').trim() ||
+      env.upcomingStreetName ||
+      'Continue on route';
     const nextLabel = nextLineText
       ? `${turnGlyph} Next: ${nextLineText}`
-      : `${turnGlyph} ${env.upcomingStreetName ?? 'De Anza Blvd'}`;
+      : `${turnGlyph} Next: ${fallbackNext}`;
     ctx.fillText(nextLabel, cardX + bodyPadX, subY + subBarH * 0.5 + 0.5, cardW - bodyPadX * 2);
 
     ctx.restore(); // end interior card clip

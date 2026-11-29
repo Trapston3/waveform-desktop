@@ -20,6 +20,7 @@ import {
   LyricClipExporter,
   saveClipBlob,
   type ClipAspectRatio,
+  type ClipContainerPreference,
   type ClipDurationSec,
   type ClipExportResult,
   type StageCanvasSources,
@@ -80,6 +81,8 @@ export const ClipExportModal: React.FC<ClipExportModalProps> = ({
 
   const [aspectRatio, setAspectRatio] = useState<ClipAspectRatio>('9:16');
   const [clipDuration, setClipDuration] = useState<ClipDurationSec>(15);
+  const [includeAudio, setIncludeAudio] = useState<boolean>(true);
+  const [containerPref, setContainerPref] = useState<ClipContainerPreference>('auto');
   const [startMode, setStartMode] = useState<StartPointMode>(hasChorus ? 'chorus' : 'playhead');
   const [customStartSec, setCustomStartSec] = useState<number>(
     hasChorus ? Math.min(maxDurationSec, chorusStartSec!) : Math.max(0, Math.min(maxDurationSec, currentTimeSec))
@@ -126,8 +129,9 @@ export const ClipExportModal: React.FC<ClipExportModalProps> = ({
     const artistPart = sanitizeFileSegment(trackArtist) || 'WaveForm';
     const titlePart = sanitizeFileSegment(trackTitle) || 'Lyric Clip';
     const ratioTag = aspectRatio === '9:16' ? '9x16' : '16x9';
-    return `${artistPart} - ${titlePart} (${ratioTag} ${clipDuration}s).webm`;
-  }, [trackArtist, trackTitle, aspectRatio, clipDuration]);
+    const ext = exportResult?.extension ?? (containerPref === 'mp4' ? 'mp4' : 'webm');
+    return `${artistPart} - ${titlePart} (${ratioTag} ${clipDuration}s).${ext}`;
+  }, [trackArtist, trackTitle, aspectRatio, clipDuration, containerPref, exportResult?.extension]);
 
   if (!isOpen) return null;
 
@@ -173,7 +177,9 @@ export const ClipExportModal: React.FC<ClipExportModalProps> = ({
       getStageCanvases,
       aspectRatio,
       durationSec: clipDuration,
-      audioStream: getAudioStream ? getAudioStream() : null,
+      includeAudio,
+      preferredContainer: containerPref,
+      audioStream: includeAudio && getAudioStream ? getAudioStream() : null,
       registerSyncCompositeHook,
       getContentInsetLeft,
       setCaptureViewport,
@@ -407,13 +413,44 @@ export const ClipExportModal: React.FC<ClipExportModalProps> = ({
                 </div>
               </div>
 
+              {/* Audio Mux & Container Options */}
+              <div className="p-3.5 rounded-xl bg-white/[0.04] border border-white/10 flex flex-wrap items-center justify-between gap-3">
+                <label className="inline-flex items-center gap-2 text-xs font-semibold text-white cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={includeAudio}
+                    disabled={isRecording}
+                    onChange={(e) => setIncludeAudio(e.target.checked)}
+                    className="w-4 h-4 accent-cyan-400 cursor-pointer"
+                  />
+                  <span>Include Audio (Mux active track)</span>
+                </label>
+
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] text-white/55 font-semibold">Format:</span>
+                  <select
+                    aria-label="Export Clip Format"
+                    value={containerPref}
+                    disabled={isRecording}
+                    onChange={(e) => setContainerPref(e.target.value as ClipContainerPreference)}
+                    className="px-2.5 py-1 rounded-lg bg-black/50 border border-white/15 text-xs text-white outline-none cursor-pointer"
+                  >
+                    <option value="auto">Auto (MP4 / WebM)</option>
+                    <option value="mp4">MP4 (H.264 / AAC)</option>
+                    <option value="webm">WebM (VP9 / Opus)</option>
+                  </select>
+                </div>
+              </div>
+
               {/* Live Recording Progress */}
               {isRecording && (
                 <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-400/35 space-y-2.5">
                   <div className="flex items-center justify-between text-xs">
                     <span className="flex items-center gap-2 font-semibold text-rose-200">
                       <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-pulse" />
-                      <span>Capturing 60fps Stage + Audio...</span>
+                      <span>
+                        {includeAudio ? 'Capturing 60fps Stage + Audio...' : 'Capturing 60fps Video Only...'}
+                      </span>
                     </span>
                     <span className="font-mono font-bold text-white">
                       {progressElapsed.toFixed(1)}s / {clipDuration}s ({progressPercent}%)
@@ -443,7 +480,8 @@ export const ClipExportModal: React.FC<ClipExportModalProps> = ({
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-white/65 px-1">
                 <span>
-                  {exportResult.width} × {exportResult.height} · {exportResult.durationSec.toFixed(1)}s
+                  {exportResult.width} × {exportResult.height} · {exportResult.durationSec.toFixed(1)}s ·{' '}
+                  {exportResult.audioIncluded ? 'Audio muxed' : 'Video only'}
                 </span>
                 <span className="font-mono text-white/50 truncate max-w-[260px]">
                   {exportResult.mimeType}

@@ -108,7 +108,10 @@ const {
   computeYearlyReplayStats,
 } = await import('../../src/services/StorageService.ts');
 const { useLibraryStore } = await import('../../src/state/libraryStore.ts');
-const { AutoEqLoader } = await import('../../src/audio/AutoEqLoader.ts');
+const { AutoEqLoader, normalizeAudioDeviceKey, matchDeviceAutoEqBinding } = await import(
+  '../../src/audio/AutoEqLoader.ts'
+);
+const { AudioEngine } = await import('../../src/audio/AudioEngine.ts');
 const { ReplayStoriesModal } = await import('../../src/ui/player/ReplayStoriesModal.tsx');
 const { ErrorBoundary } = await import('../../src/ui/common/ErrorBoundary.tsx');
 const { InteractiveEqGraph } = await import('../../src/ui/components/InteractiveEqGraph.tsx');
@@ -525,5 +528,87 @@ describe('Reset Replay & Listening Data', () => {
     assert.equal(settingsSrc.includes('AccountAuthService'), true);
     assert.equal(settingsSrc.includes('Reset Replay & Listening Data'), true);
     assert.equal(settingsSrc.includes('Search Results'), true);
+  });
+
+  test('Per-device AutoEQ defaults, key normalization, matching, persistence & AudioEngine switching', async () => {
+    assert.equal(defaultAppSettings['dsp.autoSwitchAutoEq'], true);
+    assert.deepEqual(defaultAppSettings['dsp.deviceAutoEqProfiles'], {});
+
+    assert.equal(
+      normalizeAudioDeviceKey({ deviceId: 'usb-1', label: 'Default - Sony WH-CH720N (Bluetooth)' }),
+      'sony wh-ch720n (bluetooth)'
+    );
+    assert.equal(
+      normalizeAudioDeviceKey({ deviceId: 'com-2', label: 'Communications - Beyerdynamic DT 770' }),
+      'beyerdynamic dt 770'
+    );
+
+    const bindings = {
+      'Sony WH-CH720N': {
+        profileId: 'Sony WH-CH720N',
+        name: 'Sony WH-CH720N',
+        preampDb: -2.5,
+      },
+    };
+
+    const matched = matchDeviceAutoEqBinding(
+      { deviceId: 'hw-out-1', label: 'Headphones (Sony WH-CH720N Stereo)' },
+      bindings
+    );
+    assert.ok(matched, 'Substring match must resolve OS headset label to remembered AutoEQ binding');
+    assert.equal(matched.binding.name, 'Sony WH-CH720N');
+
+    assert.equal(
+      matchDeviceAutoEqBinding({ deviceId: 'unmapped', label: 'Built-in Speakers' }, bindings),
+      null
+    );
+
+    useSettingsStore.getState().rememberDeviceAutoEq('usb dac', {
+      profileId: 'Sony WH-CH720N',
+      name: 'Sony WH-CH720N',
+      preampDb: -3.0,
+    });
+    assert.ok(useSettingsStore.getState().settings['dsp.deviceAutoEqProfiles']['usb dac']);
+    useSettingsStore.getState().forgetDeviceAutoEq('usb dac');
+    assert.equal(useSettingsStore.getState().settings['dsp.deviceAutoEqProfiles']['usb dac'], undefined);
+
+    const engine = new AudioEngine();
+    const resMatch = await engine.applyAutoEqForDevice(
+      { deviceId: 'hw-out-1', label: 'Headphones (Sony WH-CH720N Stereo)' },
+      bindings,
+      'Beyerdynamic DT 770 Pro (80 Ohm)'
+    );
+    assert.equal(resMatch.applied, true);
+    assert.equal(resMatch.reason, 'matched');
+    assert.equal(resMatch.profileName, 'Sony WH-CH720N');
+    assert.equal(engine.autoEqProfile?.preampGainDb, -2.5);
+
+    // Unplug -> falls back to configured default profile
+    const resFallback = await engine.applyAutoEqForDevice(
+      { deviceId: 'default', label: 'Speakers' },
+      bindings,
+      'Beyerdynamic DT 770 Pro (80 Ohm)'
+    );
+    assert.equal(resFallback.applied, true);
+    assert.equal(resFallback.reason, 'fallback');
+    assert.equal(resFallback.profileName, 'Beyerdynamic DT 770 Pro (80 Ohm)');
+
+    // No binding & no fallback -> bypassed cleanly
+    const resBypass = await engine.applyAutoEqForDevice(
+      { deviceId: 'default', label: 'Speakers' },
+      bindings,
+      null
+    );
+    assert.equal(resBypass.applied, false);
+    assert.equal(resBypass.reason, 'bypassed');
+    assert.equal(engine.autoEqProfile, null);
+
+    const eqViewHtml = renderToStaticMarkup(React.createElement(EqualizerView));
+    assert.ok(eqViewHtml.includes('Auto-Switch per Output Device'));
+    const settingsSrcCheck = readFileSync(path.join(rootDir, 'src/ui/common/SettingsModal.tsx'), 'utf8');
+    assert.ok(settingsSrcCheck.includes('Auto-Switch AutoEQ per Output Device'));
+
+    engine.dispose();
+    AutoEqLoader.closeDatabase();
   });
 });

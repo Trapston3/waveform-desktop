@@ -3,7 +3,7 @@
 
 import { create, useStore } from 'zustand';
 import { createStore } from 'zustand/vanilla';
-import type { AppSettings } from '../models/Settings';
+import type { AppSettings, DeviceAutoEqProfileBinding } from '../models/Settings';
 import { defaultAppSettings, mergeSettings } from '../models/Settings';
 import { StorageService } from '../services/StorageService';
 import { applyThemeSettings } from '../ui/theme/Theme';
@@ -22,6 +22,8 @@ export interface SettingsActions {
   updateSettings: (delta: Partial<AppSettings>) => Promise<void>;
   getSetting: <K extends keyof AppSettings>(key: K) => AppSettings[K];
   resetToDefaults: () => Promise<void>;
+  rememberDeviceAutoEq: (deviceKey: string, binding: DeviceAutoEqProfileBinding) => Promise<void>;
+  forgetDeviceAutoEq: (deviceKey: string) => Promise<void>;
 }
 
 export type SettingsStore = SettingsState & SettingsActions;
@@ -313,6 +315,39 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
         (globalThis as any).localStorage.setItem('waveform_settings', JSON.stringify(defaults));
       } catch {}
     }
+  },
+
+  rememberDeviceAutoEq: async (deviceKey: string, binding: DeviceAutoEqProfileBinding) => {
+    const cleanKey = String(deviceKey || '').trim();
+    if (!cleanKey || !binding?.name) return;
+    const prevMap = get().settings['dsp.deviceAutoEqProfiles'] || {};
+    const nextMap: Record<string, DeviceAutoEqProfileBinding> = {
+      ...prevMap,
+      [cleanKey]: {
+        profileId: String(binding.profileId || binding.name),
+        name: String(binding.name),
+        ...(typeof binding.preampDb === 'number' && Number.isFinite(binding.preampDb)
+          ? { preampDb: binding.preampDb }
+          : {}),
+      },
+    };
+    await get().updateSettings({
+      'dsp.deviceAutoEqProfiles': nextMap,
+      deviceAutoEqProfiles: nextMap,
+    });
+  },
+
+  forgetDeviceAutoEq: async (deviceKey: string) => {
+    const cleanKey = String(deviceKey || '').trim();
+    if (!cleanKey) return;
+    const prevMap = get().settings['dsp.deviceAutoEqProfiles'] || {};
+    if (!(cleanKey in prevMap)) return;
+    const nextMap: Record<string, DeviceAutoEqProfileBinding> = { ...prevMap };
+    delete nextMap[cleanKey];
+    await get().updateSettings({
+      'dsp.deviceAutoEqProfiles': nextMap,
+      deviceAutoEqProfiles: nextMap,
+    });
   },
 }));
 

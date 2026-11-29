@@ -73,6 +73,7 @@ export const App: React.FC = () => {
   const setNowPlayingModalOpen = usePlayerStore((s) => s.setNowPlayingModalOpen);
   const playbackState = usePlayerStore((s) => s.playbackState);
   const togglePlay = usePlayerStore((s) => s.togglePlay);
+  const statusToast = usePlayerStore((s) => s.statusToast);
   const isPlaying = playbackState === 'PLAYING';
 
   // 5. Library & Ambient portal store state
@@ -221,6 +222,16 @@ export const App: React.FC = () => {
         queueContext={menuState.queueContext}
         onClose={closeContextMenu}
       />
+
+      {statusToast && (
+        <div
+          key={statusToast.id}
+          data-testid="status-toast"
+          className="fixed bottom-24 right-6 z-[110] px-4 py-2 rounded-full bg-black/80 border border-white/15 backdrop-blur-xl text-xs font-semibold text-white shadow-2xl pointer-events-none animate-in fade-in duration-150"
+        >
+          {statusToast.message}
+        </div>
+      )}
 
       {/* 5. In-App Fullscreen Ambient Mode Portal (100% live AudioEngine/Store sync) */}
       {isAmbientOpen && <AmbientViewportApp inAppPortal />}

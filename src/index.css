@@ -608,3 +608,22 @@ body {
     opacity 450ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+@keyframes party-float-up {
+  0% {
+    opacity: 0;
+    transform: translateY(16px) scale(0.75);
+  }
+  15% {
+    opacity: 1;
+    transform: translateY(0px) scale(1.06);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-56px) scale(0.95);
+  }
+}
+
+.animate-party-float-up {
+  animation: party-float-up 2.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+

@@ -250,7 +250,7 @@ async function runElectronScreenshotHarness() {
   ipcMain.handle('ui:setTrayBehavior', () => {});
   const idleUpdaterState = {
     status: 'idle',
-    currentVersion: '1.3.6',
+    currentVersion: '1.3.8',
     latestVersion: null,
     releaseName: null,
     releaseNotes: null,

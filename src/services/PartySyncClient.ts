@@ -5,19 +5,21 @@
 import { create } from 'zustand';
 import { getPlatformBridge, hasPlatformBridge } from '../platform/index';
 import { usePlayerStore } from '../state/playerStore';
-import type {
-  PartyTrack,
-  PartyMember,
-  PartySnapshot,
-  PartyPlayback,
-  PartyQueue,
-  PartyControlMessage,
-  PartyInboundFrame,
-  PartyChatMessage,
-  PartyReactionEvent,
-  PartyControlMode,
-  PartyTransportMode,
-  PartyConnectionStatus,
+import {
+  applyPartyQueueAdd,
+  togglePartyTrackUpvote,
+  type PartyTrack,
+  type PartyMember,
+  type PartySnapshot,
+  type PartyPlayback,
+  type PartyQueue,
+  type PartyControlMessage,
+  type PartyInboundFrame,
+  type PartyChatMessage,
+  type PartyReactionEvent,
+  type PartyControlMode,
+  type PartyTransportMode,
+  type PartyConnectionStatus,
 } from '../models/Party';
 
 // ---------- Deterministic Pure-TS SHA-256 (for zero-dep room topic hashing) ----------
@@ -1144,6 +1146,14 @@ export class PartySyncClient {
     this.sendControl('setQueue', { queue, currentIndex });
   }
 
+  public publishQueueAdd(track: PartyTrack, addedBy?: string): void {
+    this.sendControl('queueAdd', { track, addedBy });
+  }
+
+  public publishQueueUpvote(videoId: string): void {
+    this.sendControl('queueUpvote', { videoId });
+  }
+
   public publishControlMode(controlMode: PartyControlMode): void {
     this.sendControl('setControlMode', { controlMode });
   }
@@ -1238,6 +1248,8 @@ export interface PartyStoreActions {
   publishPlay: (positionMs: number) => void;
   publishPause: (positionMs: number) => void;
   publishSeek: (positionMs: number) => void;
+  addToPartyQueue: (track: PartyTrack) => void;
+  upvotePartyTrack: (videoId: string) => void;
 }
 
 export type PartyStore = PartyStoreState & PartyStoreActions;
@@ -1258,7 +1270,7 @@ function makeSenderId(): string {
   return `wf_${Math.random().toString(36).slice(2, 10)}`;
 }
 
-function songToPartyTrack(song: any): PartyTrack | null {
+export function songToPartyTrack(song: any): PartyTrack | null {
   if (!song || !song.videoId) return null;
   return {
     videoId: song.videoId,
@@ -1764,6 +1776,36 @@ class InternetPartyCoordinator {
         currentIndex: typeof msg.currentIndex === 'number' ? msg.currentIndex : 0,
       };
       queueChanged = true;
+    } else if (msg.action === 'queueAdd' && msg.track) {
+      const requester =
+        typeof msg.addedBy === 'string' && msg.addedBy.trim()
+          ? msg.addedBy.trim()
+          : this.members.get(senderId)?.name || this.nickname;
+      this.queue = applyPartyQueueAdd(this.queue, msg.track, requester, requester, now);
+      queueChanged = true;
+    } else if (
+      msg.action === 'queueMove' &&
+      typeof msg.fromIndex === 'number' &&
+      typeof msg.toIndex === 'number'
+    ) {
+      const nextTracks = [...this.queue.tracks];
+      if (
+        msg.fromIndex >= 0 &&
+        msg.fromIndex < nextTracks.length &&
+        msg.toIndex >= 0 &&
+        msg.toIndex < nextTracks.length
+      ) {
+        const [moved] = nextTracks.splice(msg.fromIndex, 1);
+        nextTracks.splice(msg.toIndex, 0, moved);
+        this.queue = { ...this.queue, tracks: nextTracks };
+        queueChanged = true;
+      }
+    } else if (msg.action === 'queueUpvote' && typeof msg.videoId === 'string') {
+      const updated = togglePartyTrackUpvote(this.queue, msg.videoId, senderId);
+      if (updated !== this.queue) {
+        this.queue = updated;
+        queueChanged = true;
+      }
     }
 
     if (stateChanged) {
@@ -1775,7 +1817,7 @@ class InternetPartyCoordinator {
     if (queueChanged) {
       this.seq++;
       const frame = { type: 'queue', seq: this.seq, queue: { ...this.queue } };
-      if (!isSenderHost) this.client.handleFrame(frame);
+      this.client.handleFrame(frame);
       this.broadcastRoomFrame(frame);
     }
   }
@@ -2579,6 +2621,15 @@ export const usePartyStore = create<PartyStore>((set, get) => ({
   publishSeek: (positionMs) => {
     sharedSyncClient?.publishSeek(positionMs);
   },
+
+  addToPartyQueue: (track) => {
+    const senderName = get().nickname || 'Guest';
+    sharedSyncClient?.publishQueueAdd(track, senderName);
+  },
+
+  upvotePartyTrack: (videoId) => {
+    sharedSyncClient?.publishQueueUpvote(videoId);
+  },
 }));
 
 /**
@@ -2668,6 +2719,32 @@ export class MockPartyBroadcastServer {
       this.playback.currentTrack = payload.track;
       this.playback.positionMs = payload.positionMs ?? 0;
       this.playback.anchorMs = Date.now();
+    } else if (action === 'setQueue') {
+      this.queue = {
+        tracks: Array.isArray(payload?.queue) ? payload.queue : [],
+        currentIndex: typeof payload?.currentIndex === 'number' ? payload.currentIndex : 0,
+      };
+      return {
+        type: 'queue',
+        seq: this.seq,
+        queue: { ...this.queue },
+      };
+    } else if (action === 'queueAdd' && payload?.track) {
+      const requester = payload.addedBy || payload.senderName || this.hostId;
+      this.queue = applyPartyQueueAdd(this.queue, payload.track, requester, requester, Date.now());
+      return {
+        type: 'queue',
+        seq: this.seq,
+        queue: { ...this.queue },
+      };
+    } else if (action === 'queueUpvote' && typeof payload?.videoId === 'string') {
+      const voterId = payload.voterId || payload.senderId || this.hostId;
+      this.queue = togglePartyTrackUpvote(this.queue, payload.videoId, voterId);
+      return {
+        type: 'queue',
+        seq: this.seq,
+        queue: { ...this.queue },
+      };
     }
 
     return {

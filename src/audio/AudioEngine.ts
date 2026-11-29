@@ -2,8 +2,13 @@
 // Dual-Deck Web Audio Playback Engine conforming to Feature 5 (PROJECT.md)
 // Reverse-engineered from Android CrossfadeController.kt & Web deck.ts
 
-import { AutoEqLoader } from './AutoEqLoader';
-import type { AutoEqProfile } from './AutoEqLoader';
+import {
+  AutoEqLoader,
+  matchDeviceAutoEqBinding,
+  normalizeAudioDeviceKey,
+} from './AutoEqLoader';
+import type { AutoEqProfile, AudioDeviceDescriptor } from './AutoEqLoader';
+import type { DeviceAutoEqProfileBinding } from '../models/Settings';
 import { DspChain, FACTORY_EQ_PRESETS, EQ_FREQUENCIES_HZ } from './DspChain';
 import { LiveVisualizer } from './LiveVisualizer';
 import { WaveformExtractor } from './WaveformExtractor';
@@ -1174,7 +1179,13 @@ export class AudioEngine {
   private onTrackEndedSubscribers = new Set<() => void>();
   private onPrematureEndedSubscribers = new Set<(positionMs: number) => void>();
   private onPlaybackErrorSubscribers = new Set<() => void>();
+  private outputDeviceSubscribers = new Set<(dev: { deviceId: string; label: string }) => void>();
   private cachedWaveforms = new Map<string, Float32Array>();
+
+  public currentOutputDeviceId = 'default';
+  public currentOutputDeviceLabel = 'System Default Output';
+  private deviceChangeListener: (() => void) | null = null;
+  private deviceChangeTimer: ReturnType<typeof setTimeout> | null = null;
 
   /** Zero-allocation persistent buffer for 32-band visualizer dispatch */
   private readonly liveEnergyBuffer = new Float32Array(32);
@@ -2352,6 +2363,7 @@ export class AudioEngine {
   }
 
   dispose(): void {
+    this.stopDeviceMonitoring();
     this.playbackToken++;
     this.crossfadeSequence++;
     this.clearPendingResumePosition();
@@ -2362,10 +2374,205 @@ export class AudioEngine {
     this.onTrackEndedSubscribers.clear();
     this.onPrematureEndedSubscribers.clear();
     this.onPlaybackErrorSubscribers.clear();
+    this.outputDeviceSubscribers.clear();
     this.cachedWaveforms.clear();
     this.cachedVocalStem = null;
     this.ctx?.close?.().catch(() => {});
     this.playbackState = 'IDLE';
+  }
+
+  public async getOutputDevices(): Promise<Array<{ deviceId: string; label: string }>> {
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.enumerateDevices) {
+      return [{ deviceId: 'default', label: 'System Default Output' }];
+    }
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const outputs = devices
+        .filter((d) => d.kind === 'audiooutput')
+        .map((d, idx) => ({
+          deviceId: d.deviceId || `output_${idx}`,
+          label: (d.label || '').trim() || (d.deviceId === 'default' ? 'System Default Output' : `Audio Output ${idx + 1}`),
+        }));
+      return outputs.length > 0 ? outputs : [{ deviceId: 'default', label: 'System Default Output' }];
+    } catch {
+      return [{ deviceId: 'default', label: 'System Default Output' }];
+    }
+  }
+
+  public async setOutputDevice(deviceId: string, label?: string): Promise<boolean> {
+    const safeId = (deviceId || '').trim() || 'default';
+    let resolvedLabel = (label || '').trim();
+    if (!resolvedLabel) {
+      const list = await this.getOutputDevices();
+      resolvedLabel =
+        list.find((d) => d.deviceId === safeId)?.label ||
+        (safeId === 'default' ? 'System Default Output' : safeId);
+    }
+
+    const changed =
+      this.currentOutputDeviceId !== safeId || this.currentOutputDeviceLabel !== resolvedLabel;
+    this.currentOutputDeviceId = safeId;
+    this.currentOutputDeviceLabel = resolvedLabel;
+
+    try {
+      const ctxAny = this.ctx as any;
+      if (ctxAny && typeof ctxAny.setSinkId === 'function') {
+        await ctxAny.setSinkId(safeId === 'default' ? '' : safeId);
+      }
+    } catch {
+      // Non-fatal if AudioContext.setSinkId unavailable or denied in sandbox
+    }
+
+    for (const deck of [this.deckA, this.deckB]) {
+      const elAny = deck?.audioElement as any;
+      if (elAny && typeof elAny.setSinkId === 'function') {
+        try {
+          await elAny.setSinkId(safeId === 'default' ? '' : safeId);
+        } catch {
+          // Ignore per-element setSinkId rejection
+        }
+      }
+    }
+
+    if (changed) {
+      const payload = { deviceId: this.currentOutputDeviceId, label: this.currentOutputDeviceLabel };
+      for (const cb of this.outputDeviceSubscribers) {
+        try {
+          cb(payload);
+        } catch {
+          // Ignore subscriber error
+        }
+      }
+    }
+    return true;
+  }
+
+  public subscribeOutputDeviceChange(
+    cb: (dev: { deviceId: string; label: string }) => void
+  ): () => void {
+    this.outputDeviceSubscribers.add(cb);
+    return () => this.outputDeviceSubscribers.delete(cb);
+  }
+
+  public startDeviceMonitoring(): void {
+    if (
+      this.deviceChangeListener ||
+      typeof navigator === 'undefined' ||
+      !navigator.mediaDevices?.addEventListener
+    ) {
+      return;
+    }
+
+    const handleDeviceRefresh = () => {
+      if (this.deviceChangeTimer) {
+        clearTimeout(this.deviceChangeTimer);
+      }
+      this.deviceChangeTimer = setTimeout(async () => {
+        this.deviceChangeTimer = null;
+        const list = await this.getOutputDevices();
+        const exact = list.find((d) => d.deviceId === this.currentOutputDeviceId);
+        if (exact) {
+          if (exact.label !== this.currentOutputDeviceLabel) {
+            await this.setOutputDevice(exact.deviceId, exact.label);
+          }
+          return;
+        }
+        // Active output device unplugged -> cleanly fall back to default output & re-evaluate AutoEQ
+        const fallback = list.find((d) => d.deviceId === 'default') || list[0];
+        if (fallback) {
+          await this.setOutputDevice(fallback.deviceId, fallback.label);
+        }
+      }, 220);
+    };
+
+    this.deviceChangeListener = handleDeviceRefresh;
+    try {
+      navigator.mediaDevices.addEventListener('devicechange', handleDeviceRefresh);
+    } catch {
+      this.deviceChangeListener = null;
+    }
+  }
+
+  public stopDeviceMonitoring(): void {
+    if (this.deviceChangeTimer) {
+      clearTimeout(this.deviceChangeTimer);
+      this.deviceChangeTimer = null;
+    }
+    if (
+      this.deviceChangeListener &&
+      typeof navigator !== 'undefined' &&
+      navigator.mediaDevices?.removeEventListener
+    ) {
+      try {
+        navigator.mediaDevices.removeEventListener('devicechange', this.deviceChangeListener);
+      } catch {
+        // Ignore cleanup failure
+      }
+    }
+    this.deviceChangeListener = null;
+  }
+
+  public async applyAutoEqForDevice(
+    device: AudioDeviceDescriptor,
+    bindings: Record<string, DeviceAutoEqProfileBinding> | null | undefined,
+    fallbackProfileName?: string | null
+  ): Promise<{
+    applied: boolean;
+    profileName: string | null;
+    deviceKey: string;
+    deviceLabel: string;
+    matchedBinding: DeviceAutoEqProfileBinding | null;
+    reason: 'matched' | 'fallback' | 'bypassed';
+  }> {
+    const deviceKey = normalizeAudioDeviceKey(device);
+    const deviceLabel =
+      (device.label || '').trim() || (device.deviceId || '').trim() || 'Audio Output';
+    const hit = matchDeviceAutoEqBinding(device, bindings);
+
+    if (hit) {
+      const resolved =
+        (await AutoEqLoader.findProfile(hit.binding.name)) ||
+        (await AutoEqLoader.findProfile(hit.binding.profileId));
+      if (resolved) {
+        const appliedProfile: AutoEqProfile =
+          typeof hit.binding.preampDb === 'number' && Number.isFinite(hit.binding.preampDb)
+            ? { ...resolved, preampGainDb: hit.binding.preampDb }
+            : resolved;
+        await this.loadAutoEqProfile(appliedProfile);
+        return {
+          applied: true,
+          profileName: appliedProfile.name,
+          deviceKey: hit.deviceKey,
+          deviceLabel,
+          matchedBinding: hit.binding,
+          reason: 'matched',
+        };
+      }
+    }
+
+    if (fallbackProfileName && fallbackProfileName.trim()) {
+      const ok = await this.loadAutoEqProfile(fallbackProfileName);
+      if (ok && this.autoEqProfile) {
+        return {
+          applied: true,
+          profileName: this.autoEqProfile.name,
+          deviceKey,
+          deviceLabel,
+          matchedBinding: null,
+          reason: 'fallback',
+        };
+      }
+    }
+
+    await this.loadAutoEqProfile(null);
+    return {
+      applied: false,
+      profileName: null,
+      deviceKey,
+      deviceLabel,
+      matchedBinding: null,
+      reason: 'bypassed',
+    };
   }
 
   /**
@@ -2837,11 +3044,29 @@ export class AudioEngine {
 
   /**
    * Lazily taps the post-DSP master analyser node into a MediaStreamAudioDestinationNode
-   * so Creator Studio clip export can mux live Web Audio alongside Canvas/WebGL frames.
+   * (or active element captureStream when in direct fallback) so Creator Studio clip export
+   * can mux live audio alongside Canvas/WebGL frames.
    */
   public getCaptureMediaStream(): MediaStream | null {
+    const activeDeck = this.activeDeckName === 'active' ? this.deckA : this.deckB;
+    if (activeDeck?.usingDirectFallback && activeDeck.audioElement) {
+      const capFn = (activeDeck.audioElement as any).captureStream || (activeDeck.audioElement as any).mozCaptureStream;
+      if (typeof capFn === 'function') {
+        try {
+          const directStream: MediaStream | null = capFn.call(activeDeck.audioElement);
+          if (directStream && directStream.getAudioTracks().length > 0) {
+            return directStream;
+          }
+        } catch {
+          // Fall through to Web Audio MediaStreamAudioDestinationNode
+        }
+      }
+    }
     if (!this.ctx || !this.analyserNode) return null;
     try {
+      if (this.ctx.state === 'suspended' && typeof this.ctx.resume === 'function') {
+        void this.ctx.resume().catch(() => {});
+      }
       if (!this.captureDestNode) {
         if (typeof this.ctx.createMediaStreamDestination !== 'function') {
           return null;

@@ -156,7 +156,11 @@ describe('One-Click In-App Updater & Persistent Cold-Boot Reminder', () => {
 
   afterEach(() => {
     _resetUpdateStoreForTests();
-    fs.rmSync(tempRoot, { recursive: true, force: true });
+    try {
+      fs.rmSync(tempRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    } catch {
+      // Detached PowerShell child on Windows CI may briefly retain a handle
+    }
   });
 
   test('compareSemVer, parseSha256Sums, selectReleaseAssets, and verifyFileSha256 work accurately', async () => {

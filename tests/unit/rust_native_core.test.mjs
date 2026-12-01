@@ -565,51 +565,90 @@ test('nativeAudioLoadHttp streams HTTP 206 range & 200 progressive audio, seeks,
 
   try {
     const headersJson = JSON.stringify({ 'X-Test-Token': 'waveform-test-secret' });
-    const rangeSnap = JSON.parse(
-      await core.nativeAudioLoadHttp(
-        'test-http-range',
+
+    // Always exercise HTTP 206 range & HTTP 200 progressive decoding via preload_next_http
+    // (runs the full Rust HTTP + Symphonia decode pipeline even on headless CI VMs without audio hardware).
+    const preloadRangeRes = JSON.parse(
+      await core.nativeAudioPreloadNextHttp(
+        'test-http-preload-range',
         `${baseUrl}/range.wav`,
         headersJson,
         'audio/wav',
         null,
-        'Range WAV Test',
-        false
+        'Preloaded Range WAV'
       )
     );
-    assert.notEqual(rangeSnap.state, 'error', `Range HTTP load error: ${rangeSnap.lastError}`);
-    assert.ok(rangeSnap.durationMs > 0, `Expected positive durationMs, got ${rangeSnap.durationMs}`);
+    assert.equal(preloadRangeRes.trackId, 'test-http-preload-range');
+    assert.ok(preloadRangeRes.durationMs > 0, `Expected positive preload durationMs, got ${preloadRangeRes.durationMs}`);
     assert.equal(seenAuthToken, 'waveform-test-secret');
     assert.ok(rangeHits >= 1);
 
-    assert.equal(core.nativeAudioSetVolume(0.5), true);
-    const seeked = core.nativeAudioSeekMs(50);
-    assert.ok(seeked >= 0);
-
-    const preloadRes = JSON.parse(
+    const preloadProgRes = JSON.parse(
       await core.nativeAudioPreloadNextHttp(
-        'test-http-preload',
-        `${baseUrl}/range.wav`,
-        headersJson,
-        'audio/wav',
-        rangeSnap.durationMs,
-        'Preloaded WAV'
-      )
-    );
-    assert.equal(preloadRes.trackId, 'test-http-preload');
-
-    const progSnap = JSON.parse(
-      await core.nativeAudioLoadHttp(
-        'test-http-progressive',
+        'test-http-preload-prog',
         `${baseUrl}/progressive.wav`,
         null,
         'audio/wav',
-        rangeSnap.durationMs,
-        'Progressive WAV Test',
-        false
+        preloadRangeRes.durationMs,
+        'Preloaded Progressive WAV'
       )
     );
-    assert.notEqual(progSnap.state, 'error', `Progressive HTTP load error: ${progSnap.lastError}`);
+    assert.equal(preloadProgRes.trackId, 'test-http-preload-prog');
+    assert.ok(preloadProgRes.durationMs > 0);
     assert.ok(progressiveHits >= 1);
+
+    assert.equal(core.nativeAudioSetVolume(0.5), true);
+
+    const hasAudioDevice = JSON.parse(core.nativeAudioListDevicesJson()).length > 0;
+    if (hasAudioDevice) {
+      const rangeSnap = JSON.parse(
+        await core.nativeAudioLoadHttp(
+          'test-http-range',
+          `${baseUrl}/range.wav`,
+          headersJson,
+          'audio/wav',
+          null,
+          'Range WAV Test',
+          false
+        )
+      );
+      assert.notEqual(rangeSnap.state, 'error', `Range HTTP load error: ${rangeSnap.lastError}`);
+      assert.ok(rangeSnap.durationMs > 0, `Expected positive durationMs, got ${rangeSnap.durationMs}`);
+
+      const seeked = core.nativeAudioSeekMs(50);
+      assert.ok(seeked >= 0);
+
+      const progSnap = JSON.parse(
+        await core.nativeAudioLoadHttp(
+          'test-http-progressive',
+          `${baseUrl}/progressive.wav`,
+          null,
+          'audio/wav',
+          rangeSnap.durationMs,
+          'Progressive WAV Test',
+          false
+        )
+      );
+      assert.notEqual(progSnap.state, 'error', `Progressive HTTP load error: ${progSnap.lastError}`);
+    } else {
+      // Headless CI runner: HTTP load still reaches activate_decoder -> AudioOutput::open_shared
+      try {
+        const snap = JSON.parse(
+          await core.nativeAudioLoadHttp(
+            'test-http-range',
+            `${baseUrl}/range.wav`,
+            headersJson,
+            'audio/wav',
+            null,
+            'Range WAV Test',
+            false
+          )
+        );
+        assert.notEqual(snap.state, 'error');
+      } catch (err) {
+        assert.match(String(err instanceof Error ? err.message : err), /No audio output device/i);
+      }
+    }
   } finally {
     try {
       core.nativeAudioStop();

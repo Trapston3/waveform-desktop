@@ -1,10 +1,10 @@
 import type { Lyrics, LyricWord, PlaybackSnapshot } from './models';
 import { isBlankOrInstrumentalLineText } from './lrcParser';
 
-export const MIN_OFFSET_MS = -2000;
-export const MAX_OFFSET_MS = 2000;
-export const MIN_AUTO_SYNC_OFFSET_MS = -15000;
-export const MAX_AUTO_SYNC_OFFSET_MS = 15000;
+export const MIN_OFFSET_MS = -60000;
+export const MAX_OFFSET_MS = 60000;
+export const MIN_AUTO_SYNC_OFFSET_MS = -60000;
+export const MAX_AUTO_SYNC_OFFSET_MS = 60000;
 export const INSTRUMENTAL_FADE_THRESHOLD_SECONDS = 12;
 export const INSTRUMENTAL_FADE_DURATION_SECONDS = 1.5;
 

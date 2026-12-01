@@ -9,6 +9,7 @@ import { StorageService } from '../services/StorageService';
 import { hasNonLatinScript } from '../utils/transliterate';
 import { useSettingsStore } from './settingsStore';
 import { useLyricVisualizerStore } from '../lyricVisualizer/state/lyricVisualizerStore';
+import { MlAudioService } from '../services/MlAudioService';
 import { getPlatformBridge, hasPlatformBridge } from '../platform/index';
 
 const defaultLyricsPrefStorage = new StorageService();
@@ -79,8 +80,18 @@ export interface LyricsState {
 
   fetchLyricsForTrack: (track: Song | null, options?: FetchLyricsOptions) => Promise<void>;
   reloadLyricsForTrack: (track: Song | null) => Promise<void>;
+  refetchWithResolvedDuration: (track: Song, actualDurationSec: number) => Promise<void>;
   setPinnedProviderForTrack: (track: Song, provider: string | null) => Promise<void>;
   setOffsetForTrack: (trackKey: string, offsetMs: number) => Promise<void>;
+  syncLineToNow: (
+    trackKey: string,
+    lineStartMs: number,
+    currentPlaybackMs: number
+  ) => Promise<number>;
+  autoAlignToVocals: (
+    track: Song | null,
+    audioUrl?: string | null
+  ) => Promise<{ offsetMs: number; confidence: number } | null>;
   resetLyricsSyncForTrack: (track: Song) => Promise<void>;
   clearLyrics: () => void;
   setLyricsData: (lyrics: ParsedLyrics | null) => void;
@@ -102,6 +113,7 @@ function shouldEnrichTranslations(lyrics: ParsedLyrics): boolean {
   const scriptMode = settings?.['lyrics.scriptMode'];
   const translationEnabled =
     Boolean(settings?.['lyrics.translationEnabled']) ||
+    scriptMode === 'english' ||
     scriptMode === 'romanized_translation' ||
     scriptMode === 'original_translation';
   const hasNonLatin = lyrics.lines.some((l) => hasNonLatinScript(l.text));
@@ -413,7 +425,8 @@ export const useLyricsStore = create<LyricsState>((set, get) => ({
   setOffsetForTrack: async (trackKey: string, offsetMs: number) => {
     const cleanKey = String(trackKey || '').trim();
     if (!cleanKey) return;
-    const safeOffset = Number.isFinite(offsetMs) ? Math.round(offsetMs) : 0;
+    const raw = Number.isFinite(offsetMs) ? Math.round(offsetMs) : 0;
+    const safeOffset = Math.max(-60000, Math.min(60000, raw));
     useLyricVisualizerStore.getState().setSongOffsetMs(safeOffset, cleanKey);
     try {
       await lyricsPrefStorage.saveTrackLyricsPreference(cleanKey, { offsetMs: safeOffset });
@@ -428,6 +441,62 @@ export const useLyricsStore = create<LyricsState>((set, get) => ({
         // Non-fatal IPC failure
       }
     }
+  },
+
+  syncLineToNow: async (trackKey: string, lineStartMs: number, currentPlaybackMs: number) => {
+    const cleanKey = String(trackKey || '').trim();
+    if (!cleanKey) return 0;
+    const raw = Math.round((Number(lineStartMs) || 0) - (Number(currentPlaybackMs) || 0));
+    const safeOffset = Math.max(-60000, Math.min(60000, raw));
+    await get().setOffsetForTrack(cleanKey, safeOffset);
+    return safeOffset;
+  },
+
+  autoAlignToVocals: async (track: Song | null, audioUrl?: string | null) => {
+    if (!track) return null;
+    const trackKey = track.videoId || track.id || '';
+    const lyrics = get().lyricsData;
+    if (!trackKey || !lyrics?.lines?.length) return null;
+    const starts = lyrics.lines
+      .filter((l) => Boolean(l.text?.trim()))
+      .map((l) => l.startTimeMs / 1000);
+    if (starts.length === 0) return null;
+    const url =
+      audioUrl ||
+      track.streamUrl ||
+      (track.localFilePath ? `local://${track.localFilePath}` : null);
+    try {
+      const beatInfo =
+        (await MlAudioService.getCachedTrackBeats(trackKey)) ||
+        (url ? await MlAudioService.analyzeTrackBeats(trackKey, url) : null);
+      if (!beatInfo?.vocalEnvelope?.length) return null;
+      const res = await MlAudioService.autoSyncLyrics(
+        beatInfo.vocalEnvelope,
+        beatInfo.envelopeFps || 10,
+        starts
+      );
+      if (!res || !Number.isFinite(res.offsetMs)) return null;
+      // FIXED SIGN: SyncEngine adds autoSyncOffsetMs (`effective = audioTime + offsetMs/1000`),
+      // whereas autoSyncLyrics returns `deltaMs = audioTime - lyricTime`, so negate here!
+      const appliedOffsetMs = Math.max(
+        -60000,
+        Math.min(60000, Math.round(-res.offsetMs))
+      );
+      useLyricVisualizerStore.getState().setAutoSyncOffsetMs(appliedOffsetMs, trackKey);
+      return { offsetMs: appliedOffsetMs, confidence: res.confidence };
+    } catch {
+      return null;
+    }
+  },
+
+  refetchWithResolvedDuration: async (track: Song, actualDurationSec: number) => {
+    if (!track || !Number.isFinite(actualDurationSec) || actualDurationSec <= 10) return;
+    const trackId = track.videoId || track.id || '';
+    if (!trackId || get().currentTrackId !== trackId) return;
+    const prevDur = typeof track.durationSec === 'number' ? track.durationSec : 0;
+    if (prevDur > 0 && Math.abs(actualDurationSec - prevDur) <= 6) return;
+    const updatedTrack: Song = { ...track, durationSec: Math.round(actualDurationSec) };
+    await get().fetchLyricsForTrack(updatedTrack, { bypassCache: true });
   },
 
   resetLyricsSyncForTrack: async (track: Song) => {
@@ -484,9 +553,15 @@ useSettingsStore.subscribe((state, prevState) => {
   const nextEnabled = Boolean(state?.settings?.['lyrics.translationEnabled']);
 
   const wantsTranslation =
-    nextEnabled || nextMode === 'romanized_translation' || nextMode === 'original_translation';
+    nextEnabled ||
+    nextMode === 'english' ||
+    nextMode === 'romanized_translation' ||
+    nextMode === 'original_translation';
   const previouslyWanted =
-    prevEnabled || prevMode === 'romanized_translation' || prevMode === 'original_translation';
+    prevEnabled ||
+    prevMode === 'english' ||
+    prevMode === 'romanized_translation' ||
+    prevMode === 'original_translation';
 
   if (wantsTranslation && !previouslyWanted) {
     const { currentTrackId, lyricsData } = useLyricsStore.getState();

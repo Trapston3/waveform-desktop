@@ -300,9 +300,15 @@ body {
   border-right: 1px solid rgba(0, 0, 0, 0.08);
 }
 
+/* Layered default positioning so Tailwind utilities (.fixed, .absolute, .sticky) win over .liquid-glass-capsule */
+@layer components {
+  .liquid-glass-capsule {
+    position: relative;
+  }
+}
+
 /* Floating Liquid Glass Player Dock Capsule */
 .liquid-glass-capsule {
-  position: relative;
   background:
     radial-gradient(120% 180% at 15% 0%, rgba(255, 255, 255, 0.16) 0%, transparent 52%),
     radial-gradient(90% 140% at 85% 100%, var(--artwork-player-tint, rgba(250, 45, 72, 0.16)) 0%, transparent 70%),

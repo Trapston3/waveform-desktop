@@ -6,7 +6,8 @@ import type { Song } from '../models/Song';
 import { normalizeSong } from '../models/Song';
 import type { PlaybackContext } from '../models/Queue';
 import { usePlayerStore } from './playerStore';
-import { loadSyncSession } from '../utils/sessionPersistence';
+import type { PersistedSession } from '../utils/sessionPersistence';
+import { TrackMatcher } from '../services/TrackMatcher';
 import { MusicService } from '../services/MusicService';
 
 const sharedRadioService = new MusicService();
@@ -29,6 +30,9 @@ export interface QueueState {
   isAutoplayLoading: boolean;
   autoplayEnabled: boolean;
   radioRequestToken: number;
+  isShuffled: boolean;
+  isShuffle: boolean;
+  originalQueueOrder: Song[];
 }
 
 export interface QueueActions {
@@ -60,27 +64,53 @@ export interface QueueActions {
   previousTrack: () => Song | null;
   jumpToTrack: (tier: QueueTierType, index: number) => Song | null;
   setCurrentSong: (song: Song | null) => void;
+  toggleShuffle: () => void;
+  restoreSessionSnapshot: (session: PersistedSession) => void;
 }
 
 export type QueueStore = QueueState & QueueActions;
 
-const initialSession = typeof window !== 'undefined' || typeof globalThis !== 'undefined' ? loadSyncSession() : null;
-const initialQueue = initialSession?.queue;
-
 export const useQueueStore = create<QueueStore>((set, get) => ({
-  tiers: initialQueue?.tiers || {
+  tiers: {
     USER_QUEUE: [],
     CONTEXT: [],
     AUTOPLAY: [],
   },
-  currentSong: initialQueue?.currentSong || null,
-  currentTier: initialQueue?.currentTier || null,
-  currentIndex: initialQueue?.currentIndex ?? -1,
-  history: initialQueue?.history || [],
-  context: initialQueue?.context || null,
+  currentSong: null,
+  currentTier: null,
+  currentIndex: -1,
+  history: [],
+  context: null,
+  isShuffled: false,
+  isShuffle: false,
+  originalQueueOrder: [],
   isAutoplayLoading: false,
   autoplayEnabled: true,
   radioRequestToken: 0,
+
+  toggleShuffle: () => set((state) => {
+    if (state.isShuffled) {
+      const order = [...state.originalQueueOrder];
+      const current = state.currentSong;
+      const restored = current ? [...order.filter(s => s.videoId !== current.videoId), ...[]] : order;
+      if (current) restored.unshift(current);
+      const known = new Set(restored.map(s => s.videoId));
+      const additions = [...state.tiers.USER_QUEUE, ...state.tiers.CONTEXT, ...state.tiers.AUTOPLAY].filter(s => !known.has(s.videoId));
+      const list = [...restored, ...additions];
+      const index = current ? Math.max(0, list.findIndex(s => s.videoId === current.videoId)) : -1;
+      return { isShuffled:false, isShuffle:false, originalQueueOrder:[], tiers:{...state.tiers, CONTEXT:list}, currentIndex:index, currentTier: current ? 'CONTEXT' : null };
+    }
+    const all = [...state.tiers.USER_QUEUE, ...state.tiers.CONTEXT, ...state.tiers.AUTOPLAY];
+    const unique: Song[] = [];
+    for (const song of all) if (!unique.some(s => TrackMatcher.canonicalTrackKey(s.title,s.artist) === TrackMatcher.canonicalTrackKey(song.title,song.artist))) unique.push(song);
+    const current = state.currentSong;
+    const original = [...unique];
+    const rest = unique.filter(s => s.videoId !== current?.videoId);
+    for (let i=rest.length-1;i>0;i--) { const j=Math.floor(Math.random()*(i+1)); [rest[i],rest[j]]=[rest[j],rest[i]]; }
+    const shuffled = current ? [current,...rest] : rest;
+    return { isShuffled:true,isShuffle:true,originalQueueOrder:original,tiers:{...state.tiers,USER_QUEUE:[],CONTEXT:shuffled,AUTOPLAY:[]},currentTier:current?'CONTEXT':null,currentIndex:current?0:-1 };
+  }),
+  restoreSessionSnapshot: (session) => set({ tiers:session.queue.tiers,currentSong:session.queue.currentSong,currentTier:session.queue.currentTier,currentIndex:session.queue.currentIndex,history:session.queue.history,context:session.queue.context }),
 
   addToUserQueue: (rawSong: Song) => {
     const song = normalizeSong(rawSong as any);

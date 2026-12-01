@@ -317,11 +317,8 @@ export class WaveFormPlaybackBridge implements IPlaybackBridge {
 
       const nextTrackId = state.currentTrack?.videoId ?? null;
       const nextIsPlaying = state.playbackState === 'PLAYING';
-      const engine = state.audioEngine;
-      const nextPosSec = engine
-        ? typeof engine.getCurrentTime === 'function'
-          ? Math.max(0, engine.getCurrentTime())
-          : Math.max(0, (engine.getCurrentPositionMs?.() || 0) / 1000)
+      const nextPosSec = state.audioEngine
+        ? this.getLivePositionSeconds()
         : Math.max(0, (state.positionMs || 0) / 1000);
       const currentTs = nowMs();
 
@@ -415,8 +412,14 @@ export class WaveFormPlaybackBridge implements IPlaybackBridge {
 
   private getLivePositionSeconds(): number {
     const pState = usePlayerStore.getState();
-    const engine = pState.audioEngine;
+    const engine = pState.audioEngine as any;
     if (engine) {
+      if (typeof engine.getHardwarePositionMs === 'function') {
+        const hwMs = engine.getHardwarePositionMs();
+        if (typeof hwMs === 'number' && Number.isFinite(hwMs) && hwMs >= 0) {
+          return Math.max(0, hwMs / 1000);
+        }
+      }
       if (typeof engine.getCurrentTime === 'function') {
         return Math.max(0, engine.getCurrentTime());
       }

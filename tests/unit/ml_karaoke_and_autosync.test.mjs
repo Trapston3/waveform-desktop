@@ -126,9 +126,11 @@ describe('ONNX ML Audio Features: Karaoke DSP, Auto-Lyric Sync & Downbeat Auto-M
     assert.ok(res.confidence > 0.2);
   });
 
-  test('SyncEngine applies wide autoSyncOffsetMs + neural vocalSilenceRanges without breaking manual +/-2000ms clamp', () => {
+  test('SyncEngine applies wide autoSyncOffsetMs + neural vocalSilenceRanges within +/-60000ms clamp', () => {
     const engine = new SyncEngine();
-    assert.equal(clampAutoSyncOffsetMs(25000), 15000);
+    assert.equal(clampAutoSyncOffsetMs(25000), 25000);
+    assert.equal(clampAutoSyncOffsetMs(75000), 60000);
+    assert.equal(clampAutoSyncOffsetMs(-75000), -60000);
     engine.setOffsetMs(500);
     engine.setAutoSyncOffsetMs(4500);
     assert.equal(engine.getEffectiveOffsetMs(), 5000);

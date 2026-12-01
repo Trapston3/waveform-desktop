@@ -38,6 +38,15 @@ const { InnerTubeParser } = await import(
 const { useQueueStore } = await import(
   pathToFileURL(path.join(rootDir, 'src/state/queueStore.ts')).href
 );
+const { usePlayerStore } = await import(
+  pathToFileURL(path.join(rootDir, 'src/state/playerStore.ts')).href
+);
+const {
+  savePendingUpdateSession,
+  consumePendingUpdateSession,
+} = await import(
+  pathToFileURL(path.join(rootDir, 'src/utils/sessionPersistence.ts')).href
+);
 
 const makeSong = (id, title, artist, extra = {}) => ({
   videoId: id,
@@ -158,5 +167,68 @@ describe('Search Queue Pollution Fix, Radio Filtering & Interactive Queue Store'
 
     store.setCurrentSong(s1);
     assert.equal(useQueueStore.getState().currentSong?.videoId, 's1');
+  });
+
+  test('unified queueStore <-> playerStore shuffle restores original order and cold boot restores only across update relaunches', () => {
+    const qStore = useQueueStore.getState();
+    const s0 = makeSong('s0', 'Current', 'Artist 0');
+    const tracks = [
+      makeSong('c1', 'Track C1', 'Artist 1'),
+      makeSong('c2', 'Track C2', 'Artist 2'),
+      makeSong('c3', 'Track C3', 'Artist 3'),
+      makeSong('c4', 'Track C4', 'Artist 4'),
+      makeSong('c5', 'Track C5', 'Artist 5'),
+    ];
+    qStore.setCurrentSong(s0);
+    qStore.setContextQueue(tracks);
+    assert.equal(useQueueStore.getState().isShuffled, false);
+    assert.equal(usePlayerStore.getState().isShuffle, false);
+
+    // Toggle shuffle from playerStore -> delegates to queueStore and syncs isShuffle
+    usePlayerStore.getState().toggleShuffle();
+    assert.equal(useQueueStore.getState().isShuffled, true);
+    assert.equal(usePlayerStore.getState().isShuffle, true);
+    assert.equal(useQueueStore.getState().tiers.CONTEXT.length, 5);
+
+    // Toggle shuffle off -> restores exact original un-shuffled order
+    usePlayerStore.getState().toggleShuffle();
+    assert.equal(useQueueStore.getState().isShuffled, false);
+    assert.equal(usePlayerStore.getState().isShuffle, false);
+    assert.deepEqual(
+      useQueueStore.getState().tiers.CONTEXT.map((s) => s.videoId),
+      ['c1', 'c2', 'c3', 'c4', 'c5']
+    );
+
+    // Update-only session handoff: normal cold launch (false) discards pending snapshot; update relaunch (true) restores once
+    const snapshot = {
+      version: 1,
+      savedAtMs: Date.now(),
+      player: {
+        currentTrack: s0,
+        positionMs: 42000,
+        durationMs: 210000,
+        volume: 0.75,
+        isMuted: false,
+        preMuteVolume: 0.75,
+        isShuffle: true,
+        repeatMode: 'off',
+      },
+      queue: {
+        tiers: { USER_QUEUE: [], CONTEXT: tracks, AUTOPLAY: [] },
+        history: [],
+        sourceContext: null,
+        isShuffled: true,
+        originalQueueOrder: tracks,
+      },
+    };
+    savePendingUpdateSession(snapshot);
+    assert.equal(consumePendingUpdateSession(false), null, 'Normal cold boot must clear pending session');
+    assert.equal(consumePendingUpdateSession(true), null, 'Cleared session must remain null');
+
+    savePendingUpdateSession(snapshot);
+    const restored = consumePendingUpdateSession(true);
+    assert.equal(restored?.player?.currentTrack?.videoId, 's0');
+    assert.equal(restored?.player?.positionMs, 42000);
+    assert.equal(consumePendingUpdateSession(true), null, 'Update relaunch session must be single-use');
   });
 });

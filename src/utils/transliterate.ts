@@ -1158,3 +1158,620 @@ export function mapRomanizedWords(
 
   return out;
 }
+
+// ---------------------------------------------------------------------------
+// 8. Real English Translation (Google Translate GTX + Hinglish Detection + Offline Fallback)
+// ---------------------------------------------------------------------------
+
+export interface TranslateFetchResponse {
+  readonly ok: boolean;
+  json<T = any>(): Promise<T>;
+}
+
+export interface TranslateLinesOptions {
+  readonly targetLang?: string;
+  readonly sourceLang?: string;
+  readonly timeoutMs?: number;
+  readonly batchSize?: number;
+  readonly maxBatchChars?: number;
+  readonly signal?: AbortSignal;
+  readonly fetchFn?: (url: string, init?: RequestInit) => Promise<TranslateFetchResponse>;
+}
+
+const DEFAULT_TRANSLATE_TIMEOUT_MS = 4000;
+const DEFAULT_TRANSLATE_BATCH_SIZE = 25;
+const DEFAULT_TRANSLATE_MAX_CHARS = 1400;
+
+const STRONG_HINGLISH_MARKERS = new Set<string>([
+  'kesariya', 'tera', 'teri', 'tere', 'mera', 'meri', 'mere',
+  'ishq', 'pyaar', 'pyar', 'mohabbat', 'mohobat', 'dil', 'dhadkan',
+  'jaan', 'jaanu', 'piya', 'sanam', 'saajan', 'sajna', 'sajni',
+  'maahi', 'mahi', 'mahiya', 'maahiya', 'yaar', 'yaara', 'yaad', 'yaadein',
+  'raat', 'raatein', 'raataan', 'lambiyan', 'chaand', 'chand', 'chaandni',
+  'taare', 'taara', 'sitare', 'sitaare', 'baarish', 'barish',
+  'aankhein', 'aankhen', 'aankhon', 'naina', 'nain', 'nazar', 'nazrein',
+  'khuda', 'rab', 'rabba', 'safar', 'khushi', 'khushiyan', 'gham',
+  'aansu', 'aansoo', 'dosti', 'dost', 'sapne', 'sapna', 'sapno', 'sapnon',
+  'saath', 'sath', 'saathi', 'zindagi', 'jindagi', 'aag', 'hawa', 'hawaa',
+  'rang', 'rangeen', 'geet', 'gaana', 'sangeet', 'sambhal', 'zara', 'jara',
+  'hai', 'hain', 'hoon', 'nahi', 'nahin', 'tum', 'tumhe', 'tumhein',
+  'tumhara', 'tumhari', 'tumhare', 'tujhe', 'tujhse', 'tujhko', 'tujhmein',
+  'mujhe', 'mujhse', 'mujhko', 'mujhmein', 'humein', 'hamara', 'hamari',
+  'mein', 'kya', 'kyun', 'kyu', 'kaise', 'kahan', 'kahaan', 'phir', 'fir',
+  'bhi', 'toh', 'aur', 'lekin', 'magar', 'agar', 'jaise', 'waise', 'kuch',
+  'yeh', 'woh', 'yahan', 'wahan', 'aaj', 'kal', 'jaana', 'jana', 'aana',
+  'raha', 'rahi', 'rahe', 'gaya', 'gayi', 'gaye', 'hua', 'hui', 'hue',
+  'karna', 'karta', 'karti', 'karne', 'karo', 'dekho', 'suno', 'bolo', 'chalo',
+  'chala', 'chali', 'dard', 'junoon', 'sukoon', 'waqt', 'lamhe', 'lamha',
+  'khwaab', 'khwab', 'khayal', 'duniya', 'aasman', 'aasmaan', 'zameen',
+  'manzil', 'raasta', 'raaste', 'paas', 'deewana', 'deewani', 'pagal',
+  'shayar', 'shayari', 'kahani', 'kahaani', 'vaada', 'wada', 'kasam',
+  'fariyaad', 'dua', 'ibadat', 'chahat', 'chaahat', 'intezaar', 'intezar',
+  'tanhai', 'tanhaai', 'akela', 'akele', 'muskaan', 'hansi', 'baatein',
+  'baat', 'mulakaat', 'mulaqat', 'bina', 'sirf', 'bahut', 'bohot',
+  'thoda', 'thodi', 'itna', 'itni', 'kitna', 'kitni', 'apna', 'apni', 'apne',
+  'bechain', 'khamosh', 'khamoshi', 'roshni', 'andhera', 'savera', 'subah',
+  'shaam', 'dhoop', 'chhaon', 'phool', 'samandar', 'dariya', 'nadi', 'lehrein',
+  'badal', 'baadal', 'bijli', 'toofan', 'tufaan', 'mausam', 'bahaar',
+  'saawan', 'sawan', 'naach', 'jhoom', 'chup', 'dheere', 'haule',
+  'chehra', 'chehre', 'honth', 'haath', 'baahon', 'baahein', 'seena',
+  'rooh', 'saans', 'saansein', 'dhadke', 'jeena', 'jeene', 'marna', 'marne',
+  'rona', 'rone', 'hasna', 'khona', 'paana', 'chahna', 'bhool', 'bhula',
+  'samajh', 'lagta', 'lagti', 'lage', 'chhod', 'chhoda', 'toota', 'toote',
+  'juda', 'judaai', 'judai', 'milna', 'tadap', 'kabhi', 'kabhie', 'kahin',
+  'wahi', 'yahi', 'kaisa', 'kaisi', 'jaisa', 'jaisi', 'aisa', 'aisi', 'aise',
+  'kyunki', 'kyonki', 'abhi', 'hamesha', 'sada', 'neend', 'neendein',
+  'dilbar', 'mehboob', 'mehbooba', 'aashiq', 'aashiqui', 'deewangi',
+  'soniye', 'heeriye', 'ranjhana', 'ranjha', 'sohniye', 'tenu', 'mainu',
+  'saanu', 'tussi', 'assi', 'kiven', 'kinna', 'sohna', 'sohni', 'gallan',
+  'kudiye', 'kudi', 'munda', 'channa', 'mereya', 'haaniya', 'haaniye',
+  'jindri', 'dholna', 'balle', 'shava', 'hum', 'tu', 'tuhi', 'dikhta', 'bana',
+]);
+
+const WEAK_HINGLISH_MARKERS = new Set<string>([
+  'main', 'ja', 'jaa', 'aa', 'na', 'naa', 'se', 'ko', 'ka', 'ki', 'ke',
+  'par', 'pe', 'hi', 'ho', 'de', 'do', 'le', 'lo', 'ye', 'wo', 'jo',
+  'ab', 'jab', 'tab', 'kab', 'sab', 'har', 'ek', 'mat', 'bas', 'pal',
+  'din', 'bin', 've', 'ni', 'oye', 'chal', 'ruk', 'mil', 'sun', 'bol',
+  'dekh', 'kar', 'gum', 'ruh', 'raah', 'sur', 'taal', 'dhun', 'hasi',
+  'aankh', 'boondein', 'jaane', 'aati', 'aaye', 'diyan',
+]);
+
+const ENGLISH_COMMON_WORDS = new Set<string>([
+  'the', 'and', 'for', 'are', 'but', 'not', 'you', 'all', 'can', 'had',
+  'her', 'was', 'one', 'our', 'out', 'they', 'this', 'that', 'with', 'have',
+  'from', 'your', 'what', 'when', 'where', 'which', 'their', 'there', 'would',
+  'could', 'should', 'about', 'into', 'through', 'just', 'like', 'over', 'only',
+  'very', 'some', 'them', 'then', 'than', 'been', 'will', 'were', 'being',
+  'because', 'before', 'after', 'under', 'again', 'never', 'always', 'every',
+  'still', 'while', 'here', 'dont', 'cant', 'wont', 'youre', 'ive', 'ill',
+  'its', 'thats', 'theres', 'hes', 'shes', 'love', 'heart', 'night', 'dream',
+  'sky', 'time', 'world', 'light', 'music', 'song', 'baby', 'home', 'down',
+  'back', 'away', 'know', 'feel', 'want', 'need', 'come', 'make', 'take',
+]);
+
+const HINGLISH_PHRASE_GLOSSARY: readonly [string, string][] = [
+  ['kesariya tera ishq hai piya', 'Saffron-hued is your love, my beloved'],
+  ['dil sambhal ja zara', 'Heart, steady yourself a little'],
+  ['phir mohabbat karne chala hai tu', 'You are about to fall in love again'],
+  ['tujh mein rab dikhta hai', 'I see God in you'],
+  ['kabhi khushi kabhie gham', 'Sometimes happiness, sometimes sorrow'],
+  ['agar tum saath ho', 'If you are with me'],
+  ['tera yaar hoon main', 'I am your friend'],
+  ['dil diyan gallan', 'Matters of the heart'],
+  ['kal ho naa ho', 'Tomorrow may never come'],
+  ['kal ho na ho', 'Tomorrow may never come'],
+  ['apna bana le', 'Make me yours'],
+  ['tum hi ho', 'You are the only one'],
+  ['channa mereya', 'Light of my soul'],
+  ['raataan lambiyan', 'The nights are long'],
+  ['yaad aati hai', 'I miss you'],
+  ['yaad aaye', 'memories return'],
+  ['sambhal ja zara', 'steady yourself a little'],
+  ['sambhal jaa zara', 'steady yourself a little'],
+  ['sambhal ja', 'steady yourself'],
+  ['sambhal jaa', 'steady yourself'],
+  ['tera ishq hai', 'your love is'],
+  ['tera ishq', 'your love'],
+  ['tera pyaar', 'your love'],
+  ['tera pyar', 'your love'],
+  ['mera dil', 'my heart'],
+  ['mere dil', 'my heart'],
+  ['meri jaan', 'my life'],
+  ['tere bina', 'without you'],
+  ['tere bin', 'without you'],
+  ['mere bina', 'without me'],
+  ['mere bin', 'without me'],
+  ['dil mein', 'in my heart'],
+  ['aankhon mein', 'in my eyes'],
+  ['sapno mein', 'in dreams'],
+  ['sapnon mein', 'in dreams'],
+  ['zindagi mein', 'in life'],
+  ['raat bhar', 'all night long'],
+  ['chaand taare', 'moon and stars'],
+  ['chand taare', 'moon and stars'],
+  ['khuda jaane', 'God knows'],
+  ['jaane jaan', 'my beloved'],
+  ['saath chal', 'walk together'],
+  ['pyaar hai', 'is love'],
+  ['pyar hai', 'is love'],
+  ['ishq hai', 'is love'],
+  ['mohabbat hai', 'is love'],
+  ['hamesha ke liye', 'forever'],
+  ['har pal', 'every moment'],
+  ['ek pal', 'one moment'],
+  ['chhod kar', 'leaving behind'],
+  ['chhod ke', 'leaving behind'],
+  ['dhadkan mein', 'in my heartbeat'],
+  ['tumse pyaar', 'love for you'],
+  ['tumse pyar', 'love for you'],
+  ['tujhse pyaar', 'love for you'],
+  ['tujhse pyar', 'love for you'],
+];
+
+const HINGLISH_WORD_GLOSSARY: Readonly<Record<string, string>> = {
+  kesariya: 'saffron-hued',
+  tera: 'your', teri: 'your', tere: 'your',
+  mera: 'my', meri: 'my', mere: 'my',
+  ishq: 'love', pyaar: 'love', pyar: 'love', mohabbat: 'love', mohobat: 'love', chahat: 'love', chaahat: 'love',
+  dil: 'heart', dhadkan: 'heartbeat', dhadke: 'beats',
+  jaan: 'life', jaanu: 'darling',
+  piya: 'beloved', sanam: 'beloved', saajan: 'beloved', sajna: 'beloved', sajni: 'beloved',
+  maahi: 'beloved', mahi: 'beloved', mahiya: 'beloved', maahiya: 'beloved',
+  raat: 'night', raatein: 'nights', raataan: 'nights', lambiyan: 'long',
+  chaand: 'moon', chand: 'moon', chaandni: 'moonlight', channa: 'moon', mereya: 'my',
+  taare: 'stars', taara: 'star', sitare: 'stars', sitaare: 'stars',
+  baarish: 'rain', barish: 'rain', saawan: 'monsoon', sawan: 'monsoon',
+  aankhein: 'eyes', aankhen: 'eyes', aankhon: 'eyes', aankh: 'eye', naina: 'eyes', nain: 'eyes',
+  nazar: 'gaze', nazrein: 'glances',
+  khuda: 'God', rab: 'God', rabba: 'God', dua: 'prayer', ibadat: 'worship',
+  safar: 'journey', manzil: 'destination', raasta: 'path', raaste: 'paths', raah: 'path',
+  khushi: 'happiness', khushiyan: 'joys', muskaan: 'smile', hasi: 'smile', hansi: 'laughter',
+  gham: 'sorrow', gum: 'sorrow', dard: 'pain',
+  aansu: 'tears', aansoo: 'tears',
+  dosti: 'friendship', dost: 'friend', yaar: 'friend', yaara: 'friend',
+  yaad: 'memory', yaadein: 'memories',
+  sapne: 'dreams', sapna: 'dream', sapno: 'dreams', sapnon: 'dreams', khwaab: 'dreams', khwab: 'dreams',
+  saath: 'together', sath: 'together', saathi: 'companion',
+  zindagi: 'life', jindagi: 'life',
+  aag: 'fire', junoon: 'passion', sukoon: 'peace',
+  hawa: 'wind', hawaa: 'wind', toofan: 'storm', tufaan: 'storm',
+  rang: 'color', rangeen: 'colorful',
+  geet: 'song', gaana: 'song', sangeet: 'music', dhun: 'melody', sur: 'note', taal: 'rhythm',
+  sambhal: 'steady', zara: 'a little', jara: 'a little',
+  hai: 'is', hain: 'are', hoon: 'am', ho: 'are', tha: 'was', thi: 'was',
+  nahi: 'not', nahin: 'not', na: 'not', naa: 'not', mat: 'do not',
+  tum: 'you', tu: 'you', tuhi: 'only you', tumhe: 'you', tumhein: 'you',
+  tumhara: 'your', tumhari: 'your', tumhare: 'your',
+  tujhe: 'you', tujhse: 'from you', tujhko: 'to you', tujhmein: 'in you',
+  mujhe: 'me', mujhse: 'from me', mujhko: 'to me', mujhmein: 'in me',
+  main: 'I', hum: 'we', humein: 'us', hamara: 'our', hamari: 'our',
+  mein: 'in', se: 'from', ko: 'to', ka: 'of', ki: 'of', ke: 'of', par: 'on', pe: 'on',
+  aur: 'and', lekin: 'but', magar: 'but', agar: 'if', bhi: 'also', toh: 'then', hi: 'only',
+  phir: 'again', fir: 'again', ab: 'now', abhi: 'right now', aaj: 'today', kal: 'tomorrow',
+  hamesha: 'forever', sada: 'always', kabhi: 'sometimes', kabhie: 'sometimes', kahin: 'somewhere',
+  kuch: 'something', sab: 'everything', har: 'every', ek: 'one',
+  yeh: 'this', ye: 'this', woh: 'that', wo: 'that', jo: 'who',
+  yahan: 'here', wahan: 'there', paas: 'near', door: 'far',
+  bina: 'without', bin: 'without', sirf: 'only', bas: 'just',
+  bahut: 'very', bohot: 'very', thoda: 'a little', thodi: 'a little',
+  itna: 'so much', itni: 'so much', kitna: 'how much', kitni: 'how much',
+  apna: 'my own', apni: 'my own', apne: 'own',
+  duniya: 'world', aasman: 'sky', aasmaan: 'sky', zameen: 'earth',
+  waqt: 'time', pal: 'moment', lamha: 'moment', lamhe: 'moments', din: 'day',
+  deewana: 'crazy in love', deewani: 'crazy in love', pagal: 'crazy',
+  shayar: 'poet', shayari: 'poetry', kahani: 'story', kahaani: 'story',
+  vaada: 'promise', wada: 'promise', kasam: 'oath', fariyaad: 'plea',
+  intezaar: 'waiting', intezar: 'waiting', tanhai: 'loneliness', tanhaai: 'loneliness',
+  akela: 'alone', akele: 'alone', baatein: 'words', baat: 'word',
+  mulakaat: 'meeting', mulaqat: 'meeting',
+  bechain: 'restless', khamosh: 'silent', khamoshi: 'silence',
+  roshni: 'light', andhera: 'darkness', savera: 'dawn', subah: 'morning',
+  shaam: 'evening', dhoop: 'sunlight', chhaon: 'shade',
+  phool: 'flower', samandar: 'ocean', dariya: 'river', nadi: 'river', lehrein: 'waves',
+  badal: 'clouds', baadal: 'clouds', bijli: 'lightning', mausam: 'weather', bahaar: 'spring',
+  naach: 'dance', jhoom: 'sway', chup: 'quiet', dheere: 'slowly', haule: 'gently',
+  chehra: 'face', chehre: 'faces', honth: 'lips', haath: 'hand',
+  baahon: 'arms', baahein: 'arms', seena: 'chest', rooh: 'soul', ruh: 'soul',
+  saans: 'breath', saansein: 'breaths', neend: 'sleep', neendein: 'sleep',
+  jeena: 'live', jeene: 'living', marna: 'die', marne: 'dying',
+  rona: 'cry', rone: 'crying', hasna: 'laugh', khona: 'lose', paana: 'find',
+  chahna: 'desire', bhool: 'forget', bhula: 'forgot', samajh: 'understand',
+  lagta: 'feels', lagti: 'feels', lage: 'feels', chhod: 'leave', chhoda: 'left',
+  toota: 'broken', toote: 'broken', juda: 'apart', judaai: 'separation', judai: 'separation',
+  milna: 'meet', mil: 'meet', tadap: 'yearning',
+  jaana: 'go', jana: 'go', ja: 'go', jaa: 'go', aana: 'come', aa: 'come',
+  raha: 'staying', rahi: 'staying', rahe: 'staying',
+  gaya: 'went', gayi: 'went', gaye: 'went', hua: 'became', hui: 'became', hue: 'became',
+  karna: 'do', karta: 'does', karti: 'does', karne: 'doing', karo: 'do', kar: 'do',
+  dekho: 'look', dekh: 'look', suno: 'listen', sun: 'listen', bolo: 'speak', bol: 'speak',
+  chalo: 'walk', chal: 'walk', chala: 'going', chali: 'going', ruk: 'stop',
+  bana: 'make', dikhta: 'appears', de: 'give', le: 'take',
+  kya: 'what', kyun: 'why', kyu: 'why', kaise: 'how', kahan: 'where', kahaan: 'where',
+  jaise: 'like', waise: 'like that', kaisa: 'how', kaisi: 'how',
+  jaisa: 'like', jaisi: 'like', aisa: 'like this', aisi: 'like this', aise: 'like this',
+  kyunki: 'because', kyonki: 'because',
+  dilbar: 'sweetheart', mehboob: 'beloved', mehbooba: 'beloved',
+  aashiq: 'lover', aashiqui: 'romance', deewangi: 'madness of love',
+  soniye: 'beautiful', heeriye: 'beloved', ranjhana: 'beloved', ranjha: 'beloved', sohniye: 'beautiful',
+  tenu: 'you', mainu: 'me', saanu: 'us', tussi: 'you', assi: 'we',
+  kiven: 'how', kinna: 'how much', sohna: 'handsome', sohni: 'beautiful',
+  gallan: 'words', diyan: 'of', kudiye: 'girl', kudi: 'girl', munda: 'boy',
+  haaniya: 'companion', haaniye: 'companion', jindri: 'life', dholna: 'beloved',
+};
+
+function normalizeCompareText(s: string): string {
+  return (s || '')
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function isNearlyUnchanged(original: string, translated: string): boolean {
+  const a = normalizeCompareText(original);
+  const b = normalizeCompareText(translated);
+  if (!a || !b) return true;
+  if (a === b) return true;
+  const wa = a.split(' ');
+  const wb = b.split(' ');
+  const setA = new Set(wa);
+  let same = 0;
+  for (const w of wb) {
+    if (setA.has(w)) same++;
+  }
+  return same / Math.max(wa.length, wb.length, 1) >= 0.85;
+}
+
+function isLikelyPureEnglish(text: string): boolean {
+  if (!text || hasNonLatinScript(text)) return false;
+  const tokens = text.toLowerCase().match(/[a-z']+/g);
+  if (!tokens || tokens.length === 0) return true;
+  let engHits = 0;
+  let strongHinglish = 0;
+  for (const raw of tokens) {
+    const tok = raw.replace(/'/g, '');
+    if (STRONG_HINGLISH_MARKERS.has(tok)) strongHinglish++;
+    if (ENGLISH_COMMON_WORDS.has(tok)) engHits++;
+  }
+  if (strongHinglish > 0) return false;
+  return engHits / tokens.length >= 0.4;
+}
+
+/**
+ * Detects whether a Latin-script line looks like Romanized Hindi / Urdu / Punjabi (Hinglish).
+ */
+export function isLikelyHinglish(text: string): boolean {
+  if (!text || typeof text !== 'string') return false;
+  if (hasNonLatinScript(text)) {
+    return /[\u0900-\u097F]/.test(text);
+  }
+  const tokens = text.toLowerCase().match(/[a-z]+/g);
+  if (!tokens || tokens.length === 0) return false;
+
+  let strongHits = 0;
+  let weakHits = 0;
+  let englishHits = 0;
+
+  for (const tok of tokens) {
+    if (STRONG_HINGLISH_MARKERS.has(tok)) strongHits++;
+    else if (WEAK_HINGLISH_MARKERS.has(tok)) weakHits++;
+    if (ENGLISH_COMMON_WORDS.has(tok)) englishHits++;
+  }
+
+  if (strongHits >= 2) return true;
+  if (strongHits >= 1 && strongHits + weakHits >= 2 && strongHits >= englishHits) return true;
+  if (tokens.length <= 4 && strongHits >= 1 && englishHits === 0) return true;
+  return false;
+}
+
+/**
+ * Clean offline Hindi / Hinglish phrase & word fallback translator.
+ * Produces genuine English meaning when GTX is offline or echoes Romanized Hindi unchanged.
+ */
+export function translateHinglishOffline(text: string): string {
+  if (!text || typeof text !== 'string') return '';
+  const trimmed = text.trim();
+  if (!trimmed) return '';
+
+  const working = /[\u0900-\u097F]/.test(trimmed)
+    ? transliterateToLatin(trimmed)
+    : trimmed;
+  const normFull = normalizeCompareText(working);
+  if (!normFull) return '';
+
+  // 1. Direct exact phrase lookup
+  for (const [phrase, english] of HINGLISH_PHRASE_GLOSSARY) {
+    if (normFull === phrase) {
+      return english;
+    }
+  }
+
+  // 2. Multi-word phrase substitution + word-level translation
+  let remaining = working;
+  let matchedAny = false;
+  const placeholders: string[] = [];
+
+  for (const [phrase, english] of HINGLISH_PHRASE_GLOSSARY) {
+    const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+    const re = new RegExp(`\\b${escaped}\\b`, 'gi');
+    if (re.test(remaining)) {
+      const idx = placeholders.length;
+      placeholders.push(english);
+      remaining = remaining.replace(re, `__PH${idx}__`);
+      matchedAny = true;
+    }
+  }
+
+  const rawTokens = remaining.split(/\s+/).filter(Boolean);
+  const outTokens: string[] = [];
+  for (const tok of rawTokens) {
+    const phMatch = /^([^\p{L}\p{N}_]*)(__PH(\d+)__)([^\p{L}\p{N}_]*)$/u.exec(tok);
+    if (phMatch) {
+      const idx = Number(phMatch[3]);
+      outTokens.push(`${phMatch[1]}${placeholders[idx]}${phMatch[4]}`);
+      continue;
+    }
+
+    const m = /^([^a-zA-Z]*)([a-zA-Z]+)([^a-zA-Z]*)$/.exec(tok);
+    if (m) {
+      const lower = m[2].toLowerCase();
+      const mapped = HINGLISH_WORD_GLOSSARY[lower];
+      if (mapped) {
+        matchedAny = true;
+        outTokens.push(`${m[1]}${mapped}${m[3]}`);
+        continue;
+      }
+    }
+    outTokens.push(tok);
+  }
+
+  if (!matchedAny) return '';
+  const joined = outTokens
+    .join(' ')
+    .replace(/\s+([,!?.;:])/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!joined || isNearlyUnchanged(working, joined)) return '';
+  return joined[0].toUpperCase() + joined.slice(1);
+}
+
+function parseGtxBatchResponse(payload: any, chunkLength: number): string[] | null {
+  if (!Array.isArray(payload) || !Array.isArray(payload[0])) return null;
+  const segments = payload[0];
+  const joined = segments
+    .map((seg: any) => (Array.isArray(seg) && typeof seg[0] === 'string' ? seg[0] : ''))
+    .join('');
+
+  if (chunkLength === 1) {
+    const single = joined.trim();
+    return single ? [single] : null;
+  }
+
+  const parts = joined.split(/\r?\n/);
+  if (parts.length === chunkLength) {
+    return parts.map((p: string) => p.trim());
+  }
+
+  const nonEmpty = parts.map((p: string) => p.trim()).filter(Boolean);
+  if (nonEmpty.length === chunkLength) {
+    return nonEmpty;
+  }
+
+  if (segments.length === chunkLength) {
+    return segments.map((seg: any) =>
+      Array.isArray(seg) && typeof seg[0] === 'string' ? seg[0].trim() : ''
+    );
+  }
+
+  return null;
+}
+
+async function fetchGtxBatch(
+  chunk: readonly string[],
+  sourceLang: string,
+  targetLang: string,
+  timeoutMs: number,
+  fetchFn: (url: string, init?: RequestInit) => Promise<TranslateFetchResponse>,
+  signal?: AbortSignal
+): Promise<string[] | null> {
+  if (chunk.length === 0 || signal?.aborted) return null;
+
+  const url =
+    `https://translate.googleapis.com/translate_a/single?client=gtx` +
+    `&sl=${encodeURIComponent(sourceLang)}` +
+    `&tl=${encodeURIComponent(targetLang)}` +
+    `&dt=t&q=${encodeURIComponent(chunk.join('\n'))}`;
+
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const onParentAbort = () => controller?.abort();
+  if (signal && controller) {
+    if (signal.aborted) return null;
+    signal.addEventListener('abort', onParentAbort, { once: true });
+  }
+
+  let timerId: ReturnType<typeof setTimeout> | null = null;
+  try {
+    const timeoutPromise = new Promise<null>((resolve) => {
+      timerId = setTimeout(() => {
+        controller?.abort();
+        resolve(null);
+      }, Math.max(100, timeoutMs));
+    });
+
+    const fetchPromise = Promise.resolve()
+      .then(() =>
+        fetchFn(url, {
+          method: 'GET',
+          ...(controller ? { signal: controller.signal } : {}),
+        })
+      )
+      .catch(() => null);
+
+    const res = await Promise.race([fetchPromise, timeoutPromise]);
+    if (!res || !res.ok) return null;
+
+    const payload = await Promise.race([
+      res.json().catch(() => null),
+      timeoutPromise,
+    ]);
+    if (!payload) return null;
+    return parseGtxBatchResponse(payload, chunk.length);
+  } catch {
+    return null;
+  } finally {
+    if (timerId !== null) clearTimeout(timerId);
+    if (signal && controller) {
+      signal.removeEventListener('abort', onParentAbort);
+    }
+  }
+}
+
+/**
+ * Translates an array of lyric lines into real English meaning in batches via Google Translate GTX.
+ * - Uses `sl=auto&tl=en` first in batches.
+ * - Automatically detects Romanized Hindi/Urdu/Punjabi (Hinglish) or `sl=auto` echo responses and
+ *   retries with `sl=hi&tl=en`.
+ * - Falls back cleanly to an offline Hindi/Hinglish phrase & word glossary when offline or echoed.
+ * - Strictly enforces a 4000ms timeout and never throws uncaught errors.
+ */
+export async function translateLinesToEnglish(
+  lines: readonly string[],
+  options: TranslateLinesOptions = {}
+): Promise<string[]> {
+  if (!Array.isArray(lines) || lines.length === 0) return [];
+
+  const targetLang = options.targetLang || 'en';
+  const sourceLang = options.sourceLang || 'auto';
+  const timeoutMs =
+    typeof options.timeoutMs === 'number' && Number.isFinite(options.timeoutMs) && options.timeoutMs > 0
+      ? options.timeoutMs
+      : DEFAULT_TRANSLATE_TIMEOUT_MS;
+  const batchSize =
+    typeof options.batchSize === 'number' && options.batchSize > 0
+      ? Math.floor(options.batchSize)
+      : DEFAULT_TRANSLATE_BATCH_SIZE;
+  const maxBatchChars =
+    typeof options.maxBatchChars === 'number' && options.maxBatchChars > 0
+      ? Math.floor(options.maxBatchChars)
+      : DEFAULT_TRANSLATE_MAX_CHARS;
+  const fetchFn: ((url: string, init?: RequestInit) => Promise<TranslateFetchResponse>) | undefined =
+    options.fetchFn ?? (typeof fetch === 'function' ? (fetch as any) : undefined);
+
+  const sanitized = lines.map((line) =>
+    typeof line === 'string' ? line.replace(/[\r\n]+/g, ' ').trim() : ''
+  );
+  const results = new Array<string>(sanitized.length).fill('');
+
+  // Collect non-empty indices to batch
+  const activeIndices: number[] = [];
+  for (let i = 0; i < sanitized.length; i++) {
+    if (sanitized[i].length > 0) {
+      activeIndices.push(i);
+    }
+  }
+  if (activeIndices.length === 0) return results;
+
+  // Step 1: Batched GTX translation (sl=auto -> tl=en)
+  if (fetchFn && !options.signal?.aborted) {
+    let cursor = 0;
+    while (cursor < activeIndices.length) {
+      if (options.signal?.aborted) break;
+      const chunkIndices: number[] = [];
+      const chunkTexts: string[] = [];
+      let chunkChars = 0;
+
+      while (cursor < activeIndices.length && chunkTexts.length < batchSize) {
+        const idx = activeIndices[cursor];
+        const candidate = sanitized[idx];
+        if (chunkTexts.length > 0 && chunkChars + candidate.length + 1 > maxBatchChars) break;
+        chunkIndices.push(idx);
+        chunkTexts.push(candidate);
+        chunkChars += candidate.length + 1;
+        cursor++;
+      }
+
+      const translatedChunk = await fetchGtxBatch(
+        chunkTexts,
+        sourceLang,
+        targetLang,
+        timeoutMs,
+        fetchFn,
+        options.signal
+      );
+
+      if (translatedChunk) {
+        for (let j = 0; j < chunkIndices.length; j++) {
+          const t = (translatedChunk[j] || '').trim();
+          if (t) {
+            results[chunkIndices[j]] = t;
+          }
+        }
+      }
+
+      // Step 2: Detect Hinglish or sl=auto echo on Romanized Hindi/Urdu/Punjabi and retry with sl=hi
+      if (sourceLang === 'auto' && !options.signal?.aborted) {
+        const batchHasHinglish = chunkTexts.some((t) => isLikelyHinglish(t));
+        const retryIndices: number[] = [];
+        const retryTexts: string[] = [];
+
+        for (let j = 0; j < chunkIndices.length; j++) {
+          const idx = chunkIndices[j];
+          const orig = chunkTexts[j];
+          const got = results[idx];
+          const unchanged = !got || isNearlyUnchanged(orig, got);
+          const lineHinglish = isLikelyHinglish(orig);
+          const shouldRetryHi =
+            unchanged &&
+            (lineHinglish || (batchHasHinglish && !hasNonLatinScript(orig) && !isLikelyPureEnglish(orig)));
+          if (shouldRetryHi) {
+            retryIndices.push(idx);
+            retryTexts.push(orig);
+          }
+        }
+
+        if (retryTexts.length > 0) {
+          const hiChunk = await fetchGtxBatch(
+            retryTexts,
+            'hi',
+            targetLang,
+            timeoutMs,
+            fetchFn,
+            options.signal
+          );
+          if (hiChunk) {
+            for (let j = 0; j < retryIndices.length; j++) {
+              const t = (hiChunk[j] || '').trim();
+              if (t && !isNearlyUnchanged(retryTexts[j], t)) {
+                results[retryIndices[j]] = t;
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // Step 3: Offline Hindi/Hinglish phrase & word fallback glossary
+  const anyBatchHinglish = activeIndices.some((idx) => isLikelyHinglish(sanitized[idx]));
+  for (const idx of activeIndices) {
+    const orig = sanitized[idx];
+    const current = results[idx];
+    const needsFallback = !current || isNearlyUnchanged(orig, current);
+    if (
+      needsFallback &&
+      (isLikelyHinglish(orig) ||
+        /[\u0900-\u097F]/.test(orig) ||
+        (anyBatchHinglish && !hasNonLatinScript(orig) && !isLikelyPureEnglish(orig)))
+    ) {
+      const offline = translateHinglishOffline(orig);
+      if (offline) {
+        results[idx] = offline;
+      }
+    }
+  }
+
+  return results;
+}

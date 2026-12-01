@@ -107,14 +107,15 @@ test('isBlockingNotificationState correctly identifies game/fullscreen/presentat
   assert.equal(isBlockingNotificationState(99), false);
 });
 
-test('clampSongOffset clamps values to [-2000, 2000] and handles bad inputs', () => {
+test('clampSongOffset clamps values to [-60000, 60000] and handles bad inputs', () => {
   assert.equal(clampSongOffset(0), 0);
   assert.equal(clampSongOffset(500), 500);
   assert.equal(clampSongOffset(-500), -500);
   assert.equal(clampSongOffset(2000), 2000);
   assert.equal(clampSongOffset(-2000), -2000);
-  assert.equal(clampSongOffset(5000), 2000);
-  assert.equal(clampSongOffset(-9999), -2000);
+  assert.equal(clampSongOffset(5000), 5000);
+  assert.equal(clampSongOffset(75000), 60000);
+  assert.equal(clampSongOffset(-99999), -60000);
   assert.equal(clampSongOffset(NaN), 0);
   assert.equal(clampSongOffset(null), 0);
   assert.equal(clampSongOffset('abc'), 0);
@@ -168,7 +169,8 @@ test('LyricsCacheAndOffsetStore: atomic persistence across store reload', () => 
   const store1 = new LyricsCacheAndOffsetStore(cacheFile, nowFn);
   store1.setLyrics('song-1', { text: 'La la la' });
   store1.setOffset('song-1', 450);
-  store1.setOffset('song-2', -3000); // Should be clamped to -2000
+  store1.setOffset('song-2', -3000); // Within [-60000, 60000]
+  store1.setOffset('song-clamped', -75000); // Should be clamped to -60000
 
   // Verify file was written and is valid JSON
   assert.ok(fs.existsSync(cacheFile));
@@ -176,13 +178,15 @@ test('LyricsCacheAndOffsetStore: atomic persistence across store reload', () => 
   const parsed = JSON.parse(raw);
   assert.equal(parsed.version, 1);
   assert.equal(parsed.offsets['song-1'], 450);
-  assert.equal(parsed.offsets['song-2'], -2000);
+  assert.equal(parsed.offsets['song-2'], -3000);
+  assert.equal(parsed.offsets['song-clamped'], -60000);
 
   // Instantiate new store pointing to same file
   const store2 = new LyricsCacheAndOffsetStore(cacheFile, nowFn);
   assert.deepEqual(store2.getLyrics('song-1'), { text: 'La la la' });
   assert.equal(store2.getOffset('song-1'), 450);
-  assert.equal(store2.getOffset('song-2'), -2000);
+  assert.equal(store2.getOffset('song-2'), -3000);
+  assert.equal(store2.getOffset('song-clamped'), -60000);
 
   fs.rmSync(storeTmpDir, { recursive: true, force: true });
 });

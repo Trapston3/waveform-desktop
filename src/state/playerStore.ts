@@ -12,9 +12,9 @@ import { MusicService } from '../services/MusicService';
 import { OfflineCacheService } from '../services/OfflineCacheService';
 import { StreamResolver, type ResolvedStream } from '../services/StreamResolver';
 import { useSettingsStore } from './settingsStore';
+import { useQueueStore } from './queueStore';
 import { extractArtworkPaletteFromUrl, useThemeStore } from '../ui/theme/Theme';
 import {
-  loadSyncSession,
   persistSessionDebounced,
   sanitizeResumePositionMs,
 } from '../utils/sessionPersistence';
@@ -69,6 +69,8 @@ export interface PlayerState {
   isMuted: boolean;
   preMuteVolume: number;
   isShuffle: boolean;
+  loadRequestId: number;
+  activeAudioTrackId: string | null;
   repeatMode: 'off' | 'all' | 'one';
   activeDeck: DeckName;
   isCrossfading: boolean;
@@ -119,6 +121,9 @@ export interface PlayerActions {
   toggleMute: () => void;
 
   toggleShuffle: () => void;
+  beginTrackLoad: (trackId: string) => number;
+  commitTrackLoad: (requestId: number, trackId: string) => boolean;
+  isCurrentLoadRequest: (requestId: number) => boolean;
   cycleRepeatMode: () => void;
   setRepeatMode: (mode: 'off' | 'all' | 'one') => void;
 
@@ -396,15 +401,8 @@ async function recoverStreamFromPrematureEnd(
   }
 }
 
-const initialSession = typeof window !== 'undefined' || typeof globalThis !== 'undefined' ? loadSyncSession() : null;
-const initialPlayer = initialSession?.player;
-const initialSanitizedPosMs = initialPlayer
-  ? sanitizeResumePositionMs(
-      initialPlayer.positionMs || 0,
-      initialPlayer.durationMs ||
-        getTrackExpectedDurationSec(initialPlayer.currentTrack) * 1000
-    )
-  : 0;
+const initialPlayer: any = null;
+const initialSanitizedPosMs = 0;
 
 let statusToastSeq = 0;
 let statusToastTimer: ReturnType<typeof setTimeout> | null = null;
@@ -420,6 +418,8 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   isMuted: initialPlayer?.isMuted ?? false,
   preMuteVolume: initialPlayer?.preMuteVolume ?? 0.85,
   isShuffle: initialPlayer?.isShuffle ?? false,
+  loadRequestId: 0,
+  activeAudioTrackId: null,
   repeatMode: initialPlayer?.repeatMode || 'off',
   activeDeck: 'active',
   isCrossfading: false,
@@ -767,8 +767,12 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   },
 
   toggleShuffle: () => {
-    set((state) => ({ isShuffle: !state.isShuffle }));
+    useQueueStore.getState().toggleShuffle();
+    set({ isShuffle: useQueueStore.getState().isShuffled });
   },
+  beginTrackLoad: (trackId) => { const id = get().loadRequestId + 1; set({ loadRequestId:id, activeAudioTrackId:trackId }); return id; },
+  commitTrackLoad: (requestId, trackId) => { if (!get().isCurrentLoadRequest(requestId) || get().activeAudioTrackId !== trackId) return false; return true; },
+  isCurrentLoadRequest: (requestId) => get().loadRequestId === requestId,
 
   cycleRepeatMode: () => {
     set((state) => {
@@ -796,6 +800,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
     const { audioEngine } = get();
     const duration = getTrackExpectedDurationSec(normalized) * 1000;
     const loadToken = deck === 'active' ? ++activeLoadToken : 0;
+    const requestId = deck === 'active' ? get().beginTrackLoad(normalized.videoId) : 0;
     if (deck === 'active') {
       autoRetriedTrackId = null;
       prematureRetryState = { videoId: normalized.videoId, attempts: 0, inFlight: false };
@@ -846,7 +851,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
           ? { ...normalized, streamUrl: undefined }
           : normalized;
         await audioEngine.loadTrack(initialEngineTrack as any, deck);
-        if (deck === 'active' && loadToken !== activeLoadToken) {
+        if (deck === 'active' && (loadToken !== activeLoadToken || !get().commitTrackLoad(requestId, normalized.videoId))) {
           return; // Superseded by a newer loadTrack call
         }
 

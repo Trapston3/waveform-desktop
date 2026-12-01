@@ -417,3 +417,53 @@ test('ONNX engine validates model protobufs and runs graceful spectral-flux beat
   assert.equal(vocalsRes.freqBins, 2049);
   assert.equal(vocalsRes.channels, 2);
 });
+
+test('waveform-napi exports pure-Rust audio playback, device enumeration, vocal fader, and metadata probe functions', async () => {
+  delete process.env.WAVEFORM_NATIVE_CORE_PATH;
+  resetNativeCoreForTests();
+  const core = getNativeCore();
+  assert.ok(core);
+
+  const info = getNativeCoreInfo();
+  assert.equal(info.loaded, true);
+
+  for (const fnName of [
+    'nativeAudioLoadLocal',
+    'nativeAudioLoadYoutube',
+    'nativeAudioPreloadNextLocal',
+    'probeTrackMetadataJson',
+    'nativeAudioPlay',
+    'nativeAudioPause',
+    'nativeAudioStop',
+    'nativeAudioSeekMs',
+    'nativeAudioSetVolume',
+    'nativeAudioSetEq',
+    'nativeAudioSetAutoeq',
+    'nativeAudioSetVocalLevel',
+    'nativeAudioSetAcapellaSolo',
+    'nativeAudioSetLoudness',
+    'nativeAudioSetExclusiveMode',
+    'nativeAudioSetOutputDevice',
+    'nativeAudioSetAutomixConfig',
+    'nativeAudioAbortAutomix',
+    'nativeAudioGetStateJson',
+    'nativeAudioGetSpectrum',
+    'nativeAudioGetWaveform',
+    'nativeAudioListDevicesJson',
+  ]) {
+    assert.equal(typeof core[fnName], 'function', `Expected NAPI export ${fnName}`);
+  }
+
+  const state = JSON.parse(core.nativeAudioGetStateJson());
+  assert.equal(typeof state.state, 'string');
+  assert.equal(typeof state.positionMs, 'number');
+
+  const devices = JSON.parse(core.nativeAudioListDevicesJson());
+  assert.equal(Array.isArray(devices), true);
+
+  const wavSample = path.resolve('src/assets/samples/test_sample.wav');
+  if (fs.existsSync(wavSample)) {
+    const probed = JSON.parse(await core.probeTrackMetadataJson(wavSample));
+    assert.ok(typeof probed === 'object' && probed !== null);
+  }
+});

@@ -9,8 +9,8 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, RwLock};
 
-const BEAT_MODEL_FILENAME: &str = "beat_this_final0_q8.onnx";
-const VOCALS_MODEL_FILENAME: &str = "vocals_umxhq_int8.onnx";
+pub const BEAT_MODEL_FILENAME: &str = "beat_this_final0_q8.onnx";
+pub const VOCALS_MODEL_FILENAME: &str = "vocals_umxhq_int8.onnx";
 
 #[derive(Clone, Debug, Default)]
 pub struct OnnxStatus {
@@ -1339,8 +1339,8 @@ pub fn estimate_lyric_offset_ms_core(
     let mut score_sum = 0.0_f64;
     let mut count = 0usize;
 
-    let mut ms: i32 = -12000;
-    while ms <= 12000 {
+    let mut ms: i32 = -60000;
+    while ms <= 60000 {
         let s = score_offset(ms as f64);
         score_sum += s;
         count += 1;
@@ -1350,13 +1350,13 @@ pub fn estimate_lyric_offset_ms_core(
             best_score = adjusted;
             best_ms = ms as f64;
         }
-        ms += 100;
+        ms += 200;
     }
 
     // Fine 25ms sweep around coarse peak
     let fine_center = best_ms.round() as i32;
-    let mut fine_ms = (fine_center - 150).max(-12000);
-    let fine_max = (fine_center + 150).min(12000);
+    let mut fine_ms = (fine_center - 250).max(-60000);
+    let fine_max = (fine_center + 250).min(60000);
     while fine_ms <= fine_max {
         let s = score_offset(fine_ms as f64) - (fine_ms.abs() as f64) * 1e-6;
         if s > best_score {
@@ -1371,7 +1371,7 @@ pub fn estimate_lyric_offset_ms_core(
     let confidence = (margin / 0.35).clamp(0.0, 1.0);
 
     LyricAutoSyncResult {
-        offset_ms: best_ms.clamp(-12000.0, 12000.0),
+        offset_ms: best_ms.clamp(-60000.0, 60000.0),
         confidence: (confidence * 100.0).round() / 100.0,
     }
 }

@@ -816,3 +816,314 @@ pub fn scan_local_folders_incremental(
             .collect(),
     })
 }
+
+// ---------- Pure-Rust Audio Engine & Native Probe ----------
+
+static NATIVE_ENGINE: once_cell::sync::Lazy<waveform_core::engine::NativeAudioEngine> =
+    once_cell::sync::Lazy::new(waveform_core::engine::NativeAudioEngine::new);
+
+pub struct NativeLoadLocalTask {
+    track_id: String,
+    path: String,
+    title: Option<String>,
+    autoplay: bool,
+}
+
+impl Task for NativeLoadLocalTask {
+    type Output = Result<String, String>;
+    type JsValue = String;
+
+    fn compute(&mut self) -> NapiResult<Self::Output> {
+        let res = NATIVE_ENGINE
+            .load_local_track(
+                &self.track_id,
+                &self.path,
+                self.title.as_deref(),
+                self.autoplay,
+            )
+            .and_then(|snap| serde_json::to_string(&snap).map_err(|e| e.to_string()));
+        Ok(res)
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> NapiResult<Self::JsValue> {
+        output.map_err(napi::Error::from_reason)
+    }
+}
+
+pub struct NativeLoadYoutubeTask {
+    track_id: String,
+    video_id: String,
+    cookie: Option<String>,
+    po_token: Option<String>,
+    visitor_data: Option<String>,
+    title: Option<String>,
+    autoplay: bool,
+}
+
+impl Task for NativeLoadYoutubeTask {
+    type Output = Result<String, String>;
+    type JsValue = String;
+
+    fn compute(&mut self) -> NapiResult<Self::Output> {
+        let opts = waveform_core::sabr::SabrStreamOptions {
+            cookie: self.cookie.clone(),
+            po_token: self.po_token.clone(),
+            visitor_data: self.visitor_data.clone(),
+            preferred_itag: None,
+        };
+        let res = NATIVE_ENGINE
+            .load_youtube_stream(
+                &self.track_id,
+                &self.video_id,
+                &opts,
+                self.title.as_deref(),
+                self.autoplay,
+            )
+            .and_then(|snap| serde_json::to_string(&snap).map_err(|e| e.to_string()));
+        Ok(res)
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> NapiResult<Self::JsValue> {
+        output.map_err(napi::Error::from_reason)
+    }
+}
+
+pub struct NativePreloadNextLocalTask {
+    track_id: String,
+    path: String,
+    title: Option<String>,
+}
+
+impl Task for NativePreloadNextLocalTask {
+    type Output = Result<String, String>;
+    type JsValue = String;
+
+    fn compute(&mut self) -> NapiResult<Self::Output> {
+        let res = NATIVE_ENGINE
+            .preload_next_local(&self.track_id, &self.path, self.title.as_deref())
+            .and_then(|profile| serde_json::to_string(&profile).map_err(|e| e.to_string()));
+        Ok(res)
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> NapiResult<Self::JsValue> {
+        output.map_err(napi::Error::from_reason)
+    }
+}
+
+pub struct ProbeTrackMetadataTask {
+    path: String,
+}
+
+impl Task for ProbeTrackMetadataTask {
+    type Output = Result<String, String>;
+    type JsValue = String;
+
+    fn compute(&mut self) -> NapiResult<Self::Output> {
+        let res = waveform_core::probe::probe_track_metadata(&self.path)
+            .and_then(|meta| serde_json::to_string(&meta).map_err(|e| e.to_string()));
+        Ok(res)
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> NapiResult<Self::JsValue> {
+        output.map_err(napi::Error::from_reason)
+    }
+}
+
+#[napi]
+pub fn native_audio_load_local(
+    track_id: String,
+    path: String,
+    title: Option<String>,
+    autoplay: Option<bool>,
+) -> AsyncTask<NativeLoadLocalTask> {
+    AsyncTask::new(NativeLoadLocalTask {
+        track_id,
+        path,
+        title,
+        autoplay: autoplay.unwrap_or(true),
+    })
+}
+
+#[napi]
+pub fn native_audio_load_youtube(
+    track_id: String,
+    video_id: String,
+    cookie: Option<String>,
+    po_token: Option<String>,
+    visitor_data: Option<String>,
+    title: Option<String>,
+    autoplay: Option<bool>,
+) -> AsyncTask<NativeLoadYoutubeTask> {
+    AsyncTask::new(NativeLoadYoutubeTask {
+        track_id,
+        video_id,
+        cookie,
+        po_token,
+        visitor_data,
+        title,
+        autoplay: autoplay.unwrap_or(true),
+    })
+}
+
+#[napi]
+pub fn native_audio_preload_next_local(
+    track_id: String,
+    path: String,
+    title: Option<String>,
+) -> AsyncTask<NativePreloadNextLocalTask> {
+    AsyncTask::new(NativePreloadNextLocalTask {
+        track_id,
+        path,
+        title,
+    })
+}
+
+#[napi]
+pub fn probe_track_metadata_json(path: String) -> AsyncTask<ProbeTrackMetadataTask> {
+    AsyncTask::new(ProbeTrackMetadataTask { path })
+}
+
+#[napi]
+pub fn native_audio_play() -> bool {
+    NATIVE_ENGINE.play();
+    true
+}
+
+#[napi]
+pub fn native_audio_pause() -> bool {
+    NATIVE_ENGINE.pause();
+    true
+}
+
+#[napi]
+pub fn native_audio_stop() -> bool {
+    NATIVE_ENGINE.stop();
+    true
+}
+
+#[napi]
+pub fn native_audio_seek_ms(position_ms: f64) -> NapiResult<f64> {
+    let clamped = if position_ms.is_finite() && position_ms >= 0.0 {
+        position_ms.round() as u64
+    } else {
+        0
+    };
+    NATIVE_ENGINE
+        .seek_ms(clamped)
+        .map(|ms| ms as f64)
+        .map_err(napi::Error::from_reason)
+}
+
+#[napi]
+pub fn native_audio_set_volume(volume: f64) -> bool {
+    NATIVE_ENGINE.set_volume(volume as f32);
+    true
+}
+
+#[napi]
+pub fn native_audio_set_eq(enabled: bool, preamp_db: f64, gains_db: Vec<f64>) -> bool {
+    let mut arr = [0.0f32; 10];
+    for (i, v) in gains_db.into_iter().take(10).enumerate() {
+        arr[i] = v as f32;
+    }
+    NATIVE_ENGINE.set_eq_state(enabled, preamp_db as f32, arr);
+    true
+}
+
+#[napi]
+pub fn native_audio_set_autoeq(filters: Vec<AutoEqFilter>) -> bool {
+    let core_filters = filters.into_iter().map(Into::into).collect();
+    NATIVE_ENGINE.set_autoeq_filters(core_filters);
+    true
+}
+
+#[napi]
+pub fn native_audio_set_vocal_level(level: f64) -> bool {
+    NATIVE_ENGINE.set_vocal_level(level as f32);
+    true
+}
+
+#[napi]
+pub fn native_audio_set_acapella_solo(solo: bool) -> bool {
+    NATIVE_ENGINE.set_acapella_solo(solo);
+    true
+}
+
+#[napi]
+pub fn native_audio_set_loudness(
+    enabled: bool,
+    target_lufs: f64,
+    true_peak_limiter: bool,
+) -> bool {
+    NATIVE_ENGINE.set_loudness_config(waveform_core::loudness::LoudnessConfig {
+        enabled,
+        target_lufs,
+        true_peak_limiter,
+    });
+    true
+}
+
+#[napi]
+pub fn native_audio_set_exclusive_mode(enabled: bool) -> bool {
+    NATIVE_ENGINE.set_exclusive_mode(enabled);
+    true
+}
+
+#[napi]
+pub fn native_audio_set_output_device(device_name: Option<String>) -> bool {
+    NATIVE_ENGINE.set_output_device(device_name);
+    true
+}
+
+#[napi]
+pub fn native_audio_set_automix_config(
+    enabled: bool,
+    style: String,
+    preferred_bars: u32,
+    max_ramp_bpm_per_bar: f64,
+) -> bool {
+    let parsed_style = match style.to_ascii_lowercase().as_str() {
+        "loop_mix" | "loopmix" => waveform_core::mixer::AutomixStyle::LoopMix,
+        "bass_swap" | "bassswap" => waveform_core::mixer::AutomixStyle::BassSwap,
+        "equal_power" | "equalpower" | "smooth_crossfade" | "gapless" => {
+            waveform_core::mixer::AutomixStyle::EqualPower
+        }
+        _ => waveform_core::mixer::AutomixStyle::Auto,
+    };
+    NATIVE_ENGINE.set_automix_config(waveform_core::mixer::AutomixConfig {
+        enabled,
+        style: parsed_style,
+        preferred_bars: if preferred_bars >= 12 { 16 } else { 8 },
+        max_ramp_bpm_per_bar: max_ramp_bpm_per_bar.clamp(0.5, 2.5),
+        ..Default::default()
+    });
+    true
+}
+
+#[napi]
+pub fn native_audio_abort_automix() -> bool {
+    NATIVE_ENGINE.abort_automix();
+    true
+}
+
+#[napi]
+pub fn native_audio_get_state_json() -> String {
+    let snap = NATIVE_ENGINE.get_state();
+    serde_json::to_string(&snap).unwrap_or_else(|_| "{}".to_string())
+}
+
+#[napi]
+pub fn native_audio_get_spectrum() -> Float32Array {
+    Float32Array::new(NATIVE_ENGINE.get_spectrum())
+}
+
+#[napi]
+pub fn native_audio_get_waveform() -> Float32Array {
+    Float32Array::new(NATIVE_ENGINE.get_waveform())
+}
+
+#[napi]
+pub fn native_audio_list_devices_json() -> String {
+    let devs = NATIVE_ENGINE.list_devices();
+    serde_json::to_string(&devs).unwrap_or_else(|_| "[]".to_string())
+}

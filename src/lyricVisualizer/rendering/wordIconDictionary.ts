@@ -149,34 +149,168 @@ const WORD_ICON_ENTRIES: readonly [string, WordIconId][] = [
   // Camera / book / bell / trophy / shield / infinity (7)
   ['camera', 'camera'], ['picture', 'camera'], ['story', 'book'], ['bell', 'bell'],
   ['win', 'trophy'], ['safe', 'shield'], ['always', 'infinity'],
+
+  // Multilingual & Hindi / Hinglish (Latin) semantic dictionary
+  ['pyaar', 'heart'], ['pyar', 'heart'], ['ishq', 'heart'], ['mohabbat', 'heart'], ['mohobat', 'heart'],
+  ['dil', 'heart'], ['dhadkan', 'heart'], ['jaan', 'heart'], ['jaanu', 'heart'], ['piya', 'heart'],
+  ['sanam', 'heart'], ['saajan', 'heart'], ['sajna', 'heart'], ['sajni', 'heart'], ['maahi', 'heart'],
+  ['mahi', 'heart'], ['chahat', 'heart'], ['chaahat', 'heart'], ['aashiqui', 'heart'], ['mehboob', 'heart'],
+  ['dilbar', 'heart'], ['prem', 'heart'], ['dosti', 'heart'], ['dost', 'heart'], ['yaar', 'heart'],
+  ['yaara', 'heart'], ['saath', 'heart'], ['sath', 'heart'], ['saathi', 'heart'], ['humsafar', 'heart'],
+  ['raat', 'moon'], ['raatein', 'moon'], ['raataan', 'moon'], ['chaand', 'moon'], ['chand', 'moon'],
+  ['chaandni', 'moon'], ['chandni', 'moon'], ['channa', 'moon'], ['andhera', 'moon'], ['neend', 'moon'],
+  ['taare', 'star'], ['taara', 'star'], ['sitare', 'star'], ['sitaare', 'star'], ['roshni', 'star'],
+  ['baarish', 'rain'], ['barish', 'rain'], ['saawan', 'rain'], ['sawan', 'rain'], ['aansu', 'rain'],
+  ['aansoo', 'rain'], ['rona', 'rain'], ['baadal', 'cloud'], ['badal', 'cloud'],
+  ['aankhein', 'eye'], ['aankhen', 'eye'], ['aankhon', 'eye'], ['aankh', 'eye'], ['naina', 'eye'],
+  ['nain', 'eye'], ['nazar', 'eye'], ['nazrein', 'eye'],
+  ['khuda', 'wings'], ['rab', 'wings'], ['rabba', 'wings'], ['dua', 'wings'], ['ibadat', 'wings'],
+  ['jannat', 'wings'], ['aasman', 'wings'], ['aasmaan', 'wings'],
+  ['safar', 'compass'], ['raasta', 'compass'], ['raaste', 'compass'], ['manzil', 'compass'], ['raah', 'compass'],
+  ['khushi', 'sparkle'], ['khushiyan', 'sparkle'], ['muskaan', 'sparkle'], ['hasi', 'sparkle'],
+  ['hansi', 'sparkle'], ['rang', 'sparkle'], ['kesariya', 'sparkle'], ['rangeen', 'sparkle'],
+  ['gham', 'brokenHeart'], ['gum', 'brokenHeart'], ['dard', 'brokenHeart'], ['judaai', 'brokenHeart'],
+  ['judai', 'brokenHeart'], ['tanhai', 'brokenHeart'], ['tanhaai', 'brokenHeart'], ['toota', 'brokenHeart'],
+  ['toote', 'brokenHeart'], ['zakhm', 'brokenHeart'],
+  ['yaad', 'clock'], ['yaadein', 'clock'], ['waqt', 'clock'], ['lamhe', 'clock'], ['lamha', 'clock'],
+  ['pal', 'clock'], ['intezaar', 'hourglass'], ['intezar', 'hourglass'],
+  ['sapne', 'cloud'], ['sapna', 'cloud'], ['sapno', 'cloud'], ['sapnon', 'cloud'], ['khwaab', 'cloud'], ['khwab', 'cloud'],
+  ['zindagi', 'world'], ['jindagi', 'world'], ['duniya', 'world'], ['jahaan', 'world'], ['jahan', 'world'],
+  ['aag', 'fire'], ['shola', 'fire'], ['junoon', 'fire'], ['tadap', 'fire'],
+  ['hawa', 'wave'], ['hawaa', 'wave'], ['toofan', 'wave'], ['tufaan', 'wave'], ['samandar', 'wave'],
+  ['dariya', 'wave'], ['nadi', 'wave'], ['lehrein', 'wave'], ['paani', 'wave'], ['pani', 'wave'],
+  ['geet', 'music'], ['gaana', 'music'], ['sangeet', 'music'], ['dhun', 'music'], ['sur', 'music'],
+  ['taal', 'music'], ['shayar', 'music'], ['shayari', 'music'],
+  ['dhoop', 'sun'], ['suraj', 'sun'], ['sooraj', 'sun'], ['savera', 'sun'], ['subah', 'sun'], ['shaam', 'sun'],
+  ['phool', 'rose'], ['gulab', 'rose'], ['gulaab', 'rose'], ['bahaar', 'rose'],
+  ['raja', 'crown'], ['rani', 'crown'], ['badshah', 'crown'], ['taaj', 'crown'],
+  ['bijli', 'lightning'], ['ghar', 'home'], ['shehar', 'home'], ['hamesha', 'infinity'], ['sada', 'infinity'],
+  ['kahaani', 'book'], ['kahani', 'book'], ['kitaab', 'book'], ['tasveer', 'camera'],
+  ['raaz', 'lock'], ['titli', 'butterfly'], ['heera', 'diamond'],
+
+  // Devanagari Hindi semantic dictionary (both nukta and plain variants)
+  ['प्यार', 'heart'], ['इश्क़', 'heart'], ['इश्क', 'heart'], ['मोहब्बत', 'heart'], ['दिल', 'heart'],
+  ['धड़कन', 'heart'], ['जान', 'heart'], ['पिया', 'heart'], ['सनम', 'heart'], ['दोस्त', 'heart'],
+  ['दोस्ती', 'heart'], ['साथ', 'heart'], ['यार', 'heart'], ['चाहत', 'heart'], ['प्रेम', 'heart'],
+  ['रात', 'moon'], ['चाँद', 'moon'], ['चांद', 'moon'], ['चाँदनी', 'moon'], ['अँधेरा', 'moon'], ['नींद', 'moon'],
+  ['तारे', 'star'], ['तारा', 'star'], ['सितारे', 'star'], ['रोशनी', 'star'],
+  ['बारिश', 'rain'], ['सावन', 'rain'], ['आँसू', 'rain'], ['आंसू', 'rain'], ['बादल', 'cloud'],
+  ['आँखें', 'eye'], ['आंखें', 'eye'], ['आँखों', 'eye'], ['नैना', 'eye'], ['नैन', 'eye'], ['नज़र', 'eye'], ['नजर', 'eye'],
+  ['ख़ुदा', 'wings'], ['खुदा', 'wings'], ['रब', 'wings'], ['दुआ', 'wings'], ['आसमान', 'wings'], ['जन्नत', 'wings'],
+  ['सफर', 'compass'], ['सफ़र', 'compass'], ['रास्ता', 'compass'], ['मंज़िल', 'compass'], ['मंजिल', 'compass'],
+  ['ख़ुशी', 'sparkle'], ['खुशी', 'sparkle'], ['रंग', 'sparkle'], ['केसरिया', 'sparkle'], ['मुस्कान', 'sparkle'],
+  ['ग़म', 'brokenHeart'], ['गम', 'brokenHeart'], ['दर्द', 'brokenHeart'], ['जुदाई', 'brokenHeart'],
+  ['तन्हाई', 'brokenHeart'], ['टूटा', 'brokenHeart'],
+  ['याद', 'clock'], ['यादें', 'clock'], ['वक़्त', 'clock'], ['वक्त', 'clock'], ['लम्हे', 'clock'], ['पल', 'clock'],
+  ['इंतज़ार', 'hourglass'], ['इंतजार', 'hourglass'],
+  ['सपने', 'cloud'], ['सपना', 'cloud'], ['ख़्वाब', 'cloud'], ['ख्वाब', 'cloud'],
+  ['ज़िन्दगी', 'world'], ['जिन्दगी', 'world'], ['ज़िंदगी', 'world'], ['जिंदगी', 'world'],
+  ['दुनिया', 'world'], ['जहाँ', 'world'], ['जहान', 'world'],
+  ['आग', 'fire'], ['जुनून', 'fire'], ['शोला', 'fire'],
+  ['हवा', 'wave'], ['तूफ़ान', 'wave'], ['तूफान', 'wave'], ['समंदर', 'wave'], ['दरिया', 'wave'], ['लहरें', 'wave'],
+  ['गीत', 'music'], ['गाना', 'music'], ['संगीत', 'music'], ['धुन', 'music'], ['सुर', 'music'],
+  ['सूरज', 'sun'], ['धूप', 'sun'], ['सुबह', 'sun'], ['सवेरा', 'sun'], ['शाम', 'sun'],
+  ['फूल', 'rose'], ['गुलाब', 'rose'], ['बहार', 'rose'],
+  ['राजा', 'crown'], ['रानी', 'crown'], ['ताज', 'crown'],
+  ['घर', 'home'], ['शहर', 'home'], ['हमेशा', 'infinity'], ['सदा', 'infinity'],
+  ['कहानी', 'book'], ['किताब', 'book'],
+
+  // Spanish / French / Korean / Japanese / Arabic semantic dictionary
+  ['amor', 'heart'], ['corazón', 'heart'], ['corazon', 'heart'], ['beso', 'heart'],
+  ['noche', 'moon'], ['luna', 'moon'], ['estrella', 'star'], ['estrellas', 'star'],
+  ['sol', 'sun'], ['lluvia', 'rain'], ['lágrimas', 'rain'], ['lagrimas', 'rain'],
+  ['fuego', 'fire'], ['mar', 'wave'], ['olas', 'wave'], ['sueño', 'cloud'], ['sueños', 'cloud'], ['sueno', 'cloud'],
+  ['tiempo', 'clock'], ['vida', 'world'], ['mundo', 'world'], ['ojos', 'eye'],
+  ['música', 'music'], ['musica', 'music'], ['canción', 'music'], ['cancion', 'music'],
+  ['casa', 'home'], ['flores', 'rose'], ['rosa', 'rose'], ['dolor', 'brokenHeart'], ['roto', 'brokenHeart'],
+  ['cielo', 'wings'], ['alas', 'wings'], ['corona', 'crown'], ['rey', 'crown'], ['reina', 'crown'],
+  ['diamante', 'diamond'], ['viento', 'wave'], ['camino', 'compass'], ['siempre', 'infinity'],
+  ['amour', 'heart'], ['coeur', 'heart'], ['cœur', 'heart'], ['nuit', 'moon'], ['lune', 'moon'],
+  ['étoile', 'star'], ['etoile', 'star'], ['soleil', 'sun'], ['pluie', 'rain'], ['larmes', 'rain'],
+  ['feu', 'fire'], ['mer', 'wave'], ['rêve', 'cloud'], ['reve', 'cloud'], ['temps', 'clock'], ['yeux', 'eye'],
+  ['사랑', 'heart'], ['사랑해', 'heart'], ['마음', 'heart'], ['심장', 'heart'],
+  ['밤', 'moon'], ['달', 'moon'], ['달빛', 'moon'], ['별', 'star'], ['별빛', 'star'],
+  ['비', 'rain'], ['눈물', 'rain'], ['불', 'fire'], ['불꽃', 'fire'],
+  ['바다', 'wave'], ['파도', 'wave'], ['꿈', 'cloud'], ['시간', 'clock'], ['눈', 'eye'],
+  ['노래', 'music'], ['음악', 'music'], ['집', 'home'], ['꽃', 'rose'], ['장미', 'rose'],
+  ['하늘', 'wings'], ['날개', 'wings'], ['왕관', 'crown'], ['다이아몬드', 'diamond'],
+  ['바람', 'wave'], ['길', 'compass'], ['영원', 'infinity'], ['이별', 'brokenHeart'],
+  ['愛', 'heart'], ['恋', 'heart'], ['心', 'heart'], ['愛してる', 'heart'], ['好き', 'heart'],
+  ['夜', 'moon'], ['月', 'moon'], ['星', 'star'], ['星空', 'star'],
+  ['雨', 'rain'], ['涙', 'rain'], ['炎', 'fire'], ['火', 'fire'],
+  ['海', 'wave'], ['波', 'wave'], ['夢', 'cloud'], ['時間', 'clock'], ['時', 'clock'],
+  ['永遠', 'infinity'], ['目', 'eye'], ['瞳', 'eye'], ['歌', 'music'], ['音', 'music'],
+  ['花', 'rose'], ['桜', 'rose'], ['空', 'wings'], ['翼', 'wings'], ['太陽', 'sun'],
+  ['光', 'sparkle'], ['風', 'wave'], ['世界', 'world'], ['旅', 'compass'], ['家', 'home'], ['雪', 'snowflake'],
+  ['حب', 'heart'], ['حبيبي', 'heart'], ['قلب', 'heart'], ['قلبي', 'heart'],
+  ['ليل', 'moon'], ['قمر', 'moon'], ['نجوم', 'star'], ['مطر', 'rain'], ['دموع', 'rain'],
+  ['نار', 'fire'], ['بحر', 'wave'], ['حلم', 'cloud'], ['وقت', 'clock'], ['عيون', 'eye'],
 ];
 
-const WORD_ICON_MAP = new Map<string, WordIconId>(WORD_ICON_ENTRIES);
+const WORD_ICON_MAP = new Map<string, WordIconId>(
+  WORD_ICON_ENTRIES.map(([k, v]) => [k.normalize('NFC').toLowerCase(), v])
+);
 export const WORD_ICON_COUNT = WORD_ICON_MAP.size;
 
-function normalizeWordToken(raw: string): string {
-  return raw
+export function normalizeWordToken(raw: string): string {
+  return (raw || '')
+    .normalize('NFC')
     .toLowerCase()
-    .replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, '')
+    .replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{M}\p{N}]+$/gu, '')
     .trim();
 }
 
-export function resolveWordIcon(word: string, lineText?: string): WordIconId | null {
+export function resolveWordIcon(
+  word: string,
+  lineText?: string,
+  translatedText?: string
+): WordIconId | null {
   const token = normalizeWordToken(word);
   if (!token) return null;
 
   const direct = WORD_ICON_MAP.get(token);
   if (direct) {
-    if (lineText) {
+    const contextText = [lineText, translatedText].filter(Boolean).join(' ');
+    if (contextText) {
       for (let i = 0; i < PHRASE_ICON_RULES.length; i++) {
         const rule = PHRASE_ICON_RULES[i];
-        const m = rule.re.exec(lineText);
+        const m = rule.re.exec(contextText);
         if (m && m[0].toLowerCase().includes(token)) {
           return rule.id;
         }
       }
     }
     return direct;
+  }
+
+  return null;
+}
+
+/**
+ * Resolves a representative WordIconId from combined original + translated + romanized line text.
+ */
+export function resolveLineIconFromText(
+  lineText?: string,
+  translatedText?: string,
+  romanizedText?: string
+): WordIconId | null {
+  const combined = [lineText, translatedText, romanizedText]
+    .filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+    .join(' ');
+  if (!combined) return null;
+
+  for (let i = 0; i < PHRASE_ICON_RULES.length; i++) {
+    if (PHRASE_ICON_RULES[i].re.test(combined)) {
+      return PHRASE_ICON_RULES[i].id;
+    }
+  }
+
+  const tokens = combined.split(/\s+/);
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = normalizeWordToken(tokens[i]);
+    if (!tok) continue;
+    const hit = WORD_ICON_MAP.get(tok);
+    if (hit) return hit;
   }
 
   return null;

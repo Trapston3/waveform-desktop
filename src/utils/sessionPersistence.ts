@@ -32,8 +32,10 @@ export interface PersistedPlaybackSession {
     context: any | null;
   };
 }
+export type PersistedSession = PersistedPlaybackSession;
 
 const SESSION_KEY = 'waveform_playback_session';
+export const PENDING_UPDATE_SESSION_KEY = 'waveform_pending_update_session';
 let saveDebounceTimer: any = null;
 const memoryStore = new Map<string, string>();
 
@@ -131,4 +133,24 @@ export function clearSyncSession(): void {
     const storage = getStorageBackend();
     storage.removeItem(SESSION_KEY);
   } catch {}
+}
+
+export function savePendingUpdateSession(session: PersistedSession): void {
+  try { getStorageBackend().setItem(PENDING_UPDATE_SESSION_KEY, JSON.stringify(session)); } catch {}
+}
+
+export function consumePendingUpdateSession(isUpdateRelaunch: boolean): PersistedSession | null {
+  try {
+    const storage = getStorageBackend();
+    if (!isUpdateRelaunch) {
+      storage.removeItem(PENDING_UPDATE_SESSION_KEY);
+      storage.removeItem(SESSION_KEY);
+      return null;
+    }
+    const raw = storage.getItem(PENDING_UPDATE_SESSION_KEY);
+    storage.removeItem(PENDING_UPDATE_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed?.version === 1 && parsed.player ? parsed as PersistedSession : null;
+  } catch { return null; }
 }

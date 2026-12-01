@@ -131,15 +131,32 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
         onClose();
         return;
       }
-      const list = shuffled ? shuffleSongs(playlistSongs) : playlistSongs;
-      setContextQueue(list, 0, {
-        id: playlist.id,
-        browseId: playlist.id,
-        title: playlist.title,
-        type: 'playlist',
-        currentIndex: 0,
-      });
-      loadTrack(list[0], 'active', true);
+      if (shuffled) {
+        setContextQueue(playlistSongs, 0, {
+          id: playlist.id,
+          browseId: playlist.id,
+          title: playlist.title,
+          type: 'playlist',
+          currentIndex: 0,
+        });
+        if (!useQueueStore.getState().isShuffled) {
+          useQueueStore.getState().toggleShuffle();
+        }
+        const firstSong = useQueueStore.getState().currentSong || playlistSongs[0];
+        loadTrack(firstSong, 'active', true);
+      } else {
+        if (useQueueStore.getState().isShuffled) {
+          useQueueStore.getState().toggleShuffle();
+        }
+        setContextQueue(playlistSongs, 0, {
+          id: playlist.id,
+          browseId: playlist.id,
+          title: playlist.title,
+          type: 'playlist',
+          currentIndex: 0,
+        });
+        loadTrack(playlistSongs[0], 'active', true);
+      }
       onClose();
     };
 
@@ -321,15 +338,32 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
         onClose();
         return;
       }
-      const list = shuffled ? shuffleSongs(albumSongs) : albumSongs;
-      setContextQueue(list, 0, {
-        id: album.id,
-        browseId: album.id,
-        title: album.title,
-        type: 'album',
-        currentIndex: 0,
-      });
-      loadTrack(list[0], 'active', true);
+      if (shuffled) {
+        setContextQueue(albumSongs, 0, {
+          id: album.id,
+          browseId: album.id,
+          title: album.title,
+          type: 'album',
+          currentIndex: 0,
+        });
+        if (!useQueueStore.getState().isShuffled) {
+          useQueueStore.getState().toggleShuffle();
+        }
+        const firstSong = useQueueStore.getState().currentSong || albumSongs[0];
+        loadTrack(firstSong, 'active', true);
+      } else {
+        if (useQueueStore.getState().isShuffled) {
+          useQueueStore.getState().toggleShuffle();
+        }
+        setContextQueue(albumSongs, 0, {
+          id: album.id,
+          browseId: album.id,
+          title: album.title,
+          type: 'album',
+          currentIndex: 0,
+        });
+        loadTrack(albumSongs[0], 'active', true);
+      }
       onClose();
     };
 

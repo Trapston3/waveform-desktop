@@ -309,10 +309,13 @@ export const VisualizerContextMenu: React.FC<VisualizerContextMenuProps> = ({
         analysis.envelopeFps || 10,
         lineStarts
       );
-      setAutoSyncOffsetMs(result.offsetMs);
-      const sign = result.offsetMs > 0 ? '+' : '';
+      // FIXED SIGN: SyncEngine adds autoSyncOffsetMs (effective = audioTime + offsetMs/1000),
+      // whereas autoSyncLyrics returns deltaMs = audioTime - lyricTime, so negate here.
+      const appliedOffsetMs = Math.max(-60000, Math.min(60000, Math.round(-result.offsetMs)));
+      setAutoSyncOffsetMs(appliedOffsetMs);
+      const sign = appliedOffsetMs > 0 ? '+' : '';
       setAutoSyncMessage(
-        `Auto-synced ${sign}${Math.round(result.offsetMs)}ms (${Math.round(result.confidence * 100)}%)`
+        `Auto-synced ${sign}${appliedOffsetMs}ms (${Math.round(result.confidence * 100)}%)`
       );
     } catch {
       setAutoSyncMessage('Auto-sync unavailable for this stream');
@@ -1134,6 +1137,15 @@ export const VisualizerContextMenu: React.FC<VisualizerContextMenuProps> = ({
 
             <button
               type="button"
+              onClick={() => nudgeSongOffsetMs(-5000)}
+              className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg hover:bg-white/10 transition-colors text-left cursor-pointer"
+            >
+              <span>Earlier -5.0s</span>
+              <span className="font-mono text-[10px] text-white/55">-5000ms</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => nudgeSongOffsetMs(-1000)}
               className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg hover:bg-white/10 transition-colors text-left cursor-pointer"
             >
@@ -1166,6 +1178,15 @@ export const VisualizerContextMenu: React.FC<VisualizerContextMenuProps> = ({
             >
               <span>Later +1.0s</span>
               <span className="font-mono text-[10px] text-white/55">+1000ms</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => nudgeSongOffsetMs(5000)}
+              className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg hover:bg-white/10 transition-colors text-left cursor-pointer"
+            >
+              <span>Later +5.0s</span>
+              <span className="font-mono text-[10px] text-white/55">+5000ms</span>
             </button>
 
             <div className="h-[1px] bg-white/10 my-1" />

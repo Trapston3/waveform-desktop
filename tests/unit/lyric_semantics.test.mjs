@@ -37,6 +37,10 @@ const {
 } = await import('../../src/lyricVisualizer/rendering/lyricSemantics.ts');
 
 const {
+  resolveWordIcon,
+} = await import('../../src/lyricVisualizer/rendering/wordIconDictionary.ts');
+
+const {
   drawAppleEmoji,
   emojiToUnified,
 } = await import('../../src/lyricVisualizer/rendering/iosEmojiRenderer.ts');
@@ -441,5 +445,20 @@ describe('WS5: Weighted Phrase-First Lyric Semantics & Apple Emoji Renderer', ()
     assert.ok(texts.includes('await '), 'Instrumental gap must draw await keyword');
     assert.ok(texts.includes('solo()'), 'Instrumental gap must draw solo() call');
     assert.ok(texts.includes('// ♪ instrumental...'), 'Instrumental gap must draw instrumental comment');
+  });
+
+  test('Multilingual, Hinglish, and Devanagari tokens match contextual emoji reactions safely', () => {
+    assert.equal(resolveContextualEmoji('दिल'), '❤️');
+    assert.equal(resolveContextualEmoji('pyaar!'), '❤️');
+    assert.equal(resolveContextualEmoji('aag'), '🔥');
+    assert.equal(resolveContextualEmoji('baarish'), '🌧️');
+
+    assert.equal(resolveWordIcon('दिल'), 'heart');
+    assert.equal(resolveWordIcon('pyaar!'), 'heart');
+    assert.equal(resolveWordIcon('aag'), 'fire');
+    assert.equal(resolveWordIcon('baarish'), 'rain');
+
+    const hindiCandidates = scoreContextualEmojis('मेरे दिल में प्यार और आग है', 'sad');
+    assert.ok(hindiCandidates.length > 0, 'Devanagari sentence should yield contextual emoji candidates');
   });
 });

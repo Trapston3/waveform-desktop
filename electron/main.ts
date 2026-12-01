@@ -69,7 +69,33 @@ import {
 } from './globalHotkeys.js';
 import { OfflineCacheManager, type OfflineCachePinInput } from './offlineCache.js';
 import { initAppUpdaterIpc } from './appUpdater.js';
-import { getNativeCore, getNativeCoreInfo } from './nativeCore.js';
+import {
+  getNativeCore,
+  getNativeCoreInfo,
+  isNativeAudioAvailable,
+  nativeAudioAbortAutomix,
+  nativeAudioGetSpectrum,
+  nativeAudioGetState,
+  nativeAudioGetWaveform,
+  nativeAudioListDevices,
+  nativeAudioLoadLocal,
+  nativeAudioLoadYoutube,
+  nativeAudioPause,
+  nativeAudioPlay,
+  nativeAudioPreloadNextLocal,
+  nativeAudioSeekMs,
+  nativeAudioSetAcapellaSolo,
+  nativeAudioSetAutoeq,
+  nativeAudioSetAutomixConfig,
+  nativeAudioSetEq,
+  nativeAudioSetExclusiveMode,
+  nativeAudioSetLoudness,
+  nativeAudioSetOutputDevice,
+  nativeAudioSetVocalLevel,
+  nativeAudioSetVolume,
+  nativeAudioStop,
+  probeTrackMetadataNative,
+} from './nativeCore.js';
 import {
   mergeReplayEntries,
   readReplayHistorySync,
@@ -1886,6 +1912,140 @@ if (!gotTheLock) {
       }
     );
 
+    ipcMain.handle('native-audio:available', () => isNativeAudioAvailable());
+    ipcMain.handle(
+      'native-audio:loadLocal',
+      async (
+        _event,
+        payload: { trackId: string; filePath: string; title?: string | null; autoplay?: boolean }
+      ) => {
+        if (!payload?.trackId || !payload?.filePath) return null;
+        return nativeAudioLoadLocal(
+          payload.trackId,
+          payload.filePath,
+          payload.title ?? null,
+          payload.autoplay ?? true
+        );
+      }
+    );
+    ipcMain.handle(
+      'native-audio:loadYoutube',
+      async (
+        _event,
+        payload: {
+          trackId: string;
+          videoId: string;
+          cookie?: string | null;
+          poToken?: string | null;
+          visitorData?: string | null;
+          title?: string | null;
+          autoplay?: boolean;
+        }
+      ) => {
+        if (!payload?.trackId || !payload?.videoId) return null;
+        let cookie = payload.cookie ?? null;
+        if (!cookie) {
+          try {
+            const cookies = await session.defaultSession.cookies.get({ domain: 'youtube.com' });
+            if (cookies.length > 0) {
+              cookie = cookies.map((c) => `${c.name}=${c.value}`).join('; ');
+            }
+          } catch {
+            // Non-fatal cookie read
+          }
+        }
+        return nativeAudioLoadYoutube(payload.trackId, payload.videoId, {
+          cookie,
+          poToken: payload.poToken ?? null,
+          visitorData: payload.visitorData ?? null,
+          title: payload.title ?? null,
+          autoplay: payload.autoplay ?? true,
+        });
+      }
+    );
+    ipcMain.handle(
+      'native-audio:preloadNextLocal',
+      async (
+        _event,
+        payload: { trackId: string; filePath: string; title?: string | null }
+      ) => {
+        if (!payload?.trackId || !payload?.filePath) return null;
+        return nativeAudioPreloadNextLocal(payload.trackId, payload.filePath, payload.title ?? null);
+      }
+    );
+    ipcMain.handle('native-audio:play', () => nativeAudioPlay());
+    ipcMain.handle('native-audio:pause', () => nativeAudioPause());
+    ipcMain.handle('native-audio:stop', () => nativeAudioStop());
+    ipcMain.handle('native-audio:seekMs', (_event, positionMs: number) =>
+      nativeAudioSeekMs(Number(positionMs) || 0)
+    );
+    ipcMain.handle('native-audio:setVolume', (_event, volume: number) =>
+      nativeAudioSetVolume(Number(volume))
+    );
+    ipcMain.handle(
+      'native-audio:setEq',
+      (_event, payload: { enabled: boolean; preampDb: number; gainsDb: number[] }) =>
+        nativeAudioSetEq(
+          Boolean(payload?.enabled),
+          Number(payload?.preampDb) || 0,
+          Array.isArray(payload?.gainsDb) ? payload.gainsDb : []
+        )
+    );
+    ipcMain.handle('native-audio:setAutoeq', (_event, filters: any[]) =>
+      nativeAudioSetAutoeq(Array.isArray(filters) ? filters : [])
+    );
+    ipcMain.handle('native-audio:setVocalLevel', (_event, level: number) =>
+      nativeAudioSetVocalLevel(Number(level))
+    );
+    ipcMain.handle('native-audio:setAcapellaSolo', (_event, solo: boolean) =>
+      nativeAudioSetAcapellaSolo(Boolean(solo))
+    );
+    ipcMain.handle(
+      'native-audio:setLoudness',
+      (
+        _event,
+        payload: { enabled: boolean; targetLufs: number; truePeakLimiter: boolean }
+      ) =>
+        nativeAudioSetLoudness(
+          Boolean(payload?.enabled ?? true),
+          Number(payload?.targetLufs ?? -14),
+          Boolean(payload?.truePeakLimiter ?? true)
+        )
+    );
+    ipcMain.handle('native-audio:setExclusiveMode', (_event, enabled: boolean) =>
+      nativeAudioSetExclusiveMode(Boolean(enabled))
+    );
+    ipcMain.handle('native-audio:setOutputDevice', (_event, deviceName?: string | null) =>
+      nativeAudioSetOutputDevice(deviceName ?? null)
+    );
+    ipcMain.handle(
+      'native-audio:setAutomixConfig',
+      (
+        _event,
+        payload: {
+          enabled: boolean;
+          style: string;
+          preferredBars: number;
+          maxRampBpmPerBar?: number;
+        }
+      ) =>
+        nativeAudioSetAutomixConfig(
+          Boolean(payload?.enabled),
+          String(payload?.style || 'auto'),
+          Number(payload?.preferredBars || 8),
+          Number(payload?.maxRampBpmPerBar ?? 2.5)
+        )
+    );
+    ipcMain.handle('native-audio:abortAutomix', () => nativeAudioAbortAutomix());
+    ipcMain.handle('native-audio:getState', () => nativeAudioGetState());
+    ipcMain.handle('native-audio:getSpectrum', () => nativeAudioGetSpectrum());
+    ipcMain.handle('native-audio:getWaveform', () => nativeAudioGetWaveform());
+    ipcMain.handle('native-audio:listDevices', () => nativeAudioListDevices());
+    ipcMain.handle('native-probe:track', async (_event, filePath: string) => {
+      if (!filePath || typeof filePath !== 'string') return null;
+      return probeTrackMetadataNative(filePath);
+    });
+
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) {
         mainWindow = createWindow();
@@ -1905,6 +2065,7 @@ if (!gotTheLock) {
   });
 
   app.on('will-quit', () => {
+    nativeAudioStop();
     hotkeyManager.unregisterAll();
     tray?.destroy();
     tray = null;

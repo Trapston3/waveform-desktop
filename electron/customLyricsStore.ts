@@ -19,6 +19,13 @@ export interface CustomLyricsRecord {
 }
 
 const LRC_TIMESTAMP_RE = /\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]/;
+export const MIN_CUSTOM_LYRICS_OFFSET_MS = -60000;
+export const MAX_CUSTOM_LYRICS_OFFSET_MS = 60000;
+
+export function clampCustomLyricsOffsetMs(offsetMs: number): number {
+  if (typeof offsetMs !== 'number' || !Number.isFinite(offsetMs)) return 0;
+  return Math.max(MIN_CUSTOM_LYRICS_OFFSET_MS, Math.min(MAX_CUSTOM_LYRICS_OFFSET_MS, Math.round(offsetMs)));
+}
 
 export function detectCustomLyricsFormat(rawText: string): 'lrc' | 'txt' {
   return LRC_TIMESTAMP_RE.test(rawText || '') ? 'lrc' : 'txt';
@@ -103,8 +110,8 @@ export class CustomLyricsStore {
 
     const nextOffset =
       typeof offsetMs === 'number' && Number.isFinite(offsetMs)
-        ? Math.max(-5000, Math.min(5000, Math.round(offsetMs)))
-        : prevEntry?.offsetMs ?? 0;
+        ? clampCustomLyricsOffsetMs(offsetMs)
+        : clampCustomLyricsOffsetMs(prevEntry?.offsetMs ?? 0);
 
     const updatedAt = Date.now();
     this.index[key] = {
@@ -138,7 +145,7 @@ export class CustomLyricsStore {
         trackKey: key,
         rawText,
         format: entry.format || detectCustomLyricsFormat(rawText),
-        offsetMs: Number.isFinite(entry.offsetMs) ? entry.offsetMs : 0,
+        offsetMs: clampCustomLyricsOffsetMs(entry.offsetMs),
         updatedAt: entry.updatedAt || Date.now(),
       };
     } catch {
@@ -149,9 +156,7 @@ export class CustomLyricsStore {
   public setTrackOffsetMs(trackKey: string, offsetMs: number): number {
     const key = String(trackKey || '').trim();
     if (!key) return 0;
-    const clamped = Number.isFinite(offsetMs)
-      ? Math.max(-5000, Math.min(5000, Math.round(offsetMs)))
-      : 0;
+    const clamped = clampCustomLyricsOffsetMs(offsetMs);
     const prev = this.index[key];
     this.index[key] = {
       trackKey: key,
@@ -168,7 +173,7 @@ export class CustomLyricsStore {
     const key = String(trackKey || '').trim();
     if (!key) return 0;
     const v = this.index[key]?.offsetMs;
-    return typeof v === 'number' && Number.isFinite(v) ? v : 0;
+    return typeof v === 'number' && Number.isFinite(v) ? clampCustomLyricsOffsetMs(v) : 0;
   }
 
   public deleteCustomLyrics(trackKey: string): boolean {

@@ -36,6 +36,7 @@ import { clampPlaybackRate, snapLoopToBars } from '../../utils/practiceLoop';
 import { ArtistCredits } from '../common/ArtistCredits';
 import { VisualizerContextMenu } from '../common/VisualizerContextMenu';
 import { LrcEditorModal } from '../common/LrcEditorModal';
+import { MixWaveformPill } from './MixWaveformPill';
 import { LyricStageControl } from '../../lyricVisualizer/ui/LyricStageControl';
 import { normalizeNowPlayingLayout } from '../../lyricVisualizer/core/models';
 import { useLyricVisualizerStore } from '../../lyricVisualizer/state/lyricVisualizerStore';
@@ -102,7 +103,9 @@ export const NowPlayingScreen: React.FC<NowPlayingScreenProps> = memo(({ isOpen,
   });
   const [isStudioToolsOpen, setIsStudioToolsOpen] = useState(false);
   const [karaokeEnabled, setKaraokeEnabled] = useState(false);
-  const [karaokeVocalLevel, setKaraokeVocalLevel] = useState(0);
+  const [karaokeVocalLevel, setKaraokeVocalLevel] = useState<number>(() =>
+    useSettingsStore.getState().settings?.mlAudio?.vocalLevel ?? 1.0
+  );
   const [karaokeIsolateVocals, setKaraokeIsolateVocals] = useState(false);
   const [hasNeuralStem, setHasNeuralStem] = useState(false);
   const [isSeparatingVocals, setIsSeparatingVocals] = useState(false);
@@ -129,9 +132,12 @@ export const NowPlayingScreen: React.FC<NowPlayingScreenProps> = memo(({ isOpen,
   const setHideAlbumCover = useLyricVisualizerStore((s) => s.setHideAlbumCover);
   const setNowPlayingLayout = useLyricVisualizerStore((s) => s.setNowPlayingLayout);
   const settingsLyricsAlignment = useSettingsStore((s) => s.settings?.lyricsAlignment ?? 'left');
+  const setSettingsVocalLevel = useSettingsStore((s) => s.setVocalLevel);
   const automixEnabled = useSettingsStore((s) => Boolean(s.settings?.['playback.automixEnabled']));
   const automixMode = useSettingsStore((s) => s.settings?.['playback.automixMode'] ?? 'neural_beat');
   const updateSettings = useSettingsStore((s) => s.updateSettings);
+  const autoMixStatus = usePlayerStore((s) => s.autoMixStatus);
+  const audioEngine = usePlayerStore((s) => s.audioEngine);
 
   const rootRef = useRef<HTMLDivElement>(null);
   const chromeHideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -253,16 +259,27 @@ export const NowPlayingScreen: React.FC<NowPlayingScreenProps> = memo(({ isOpen,
       ? 0
       : Math.round(Math.min(Math.max(stageWidth * 0.44, 380), 540));
 
-  // Synchronize live Karaoke DSP mode & lazy Open-Unmix neural stem separation
+  // Synchronize live Vocal Fader [0.0 Instrumental .. 1.0 Original .. 2.0 Acapella Solo] & neural stem
   useEffect(() => {
     MlAudioService.cancelPendingVocalSeparation(currentSongId);
     const engine = usePlayerStore.getState().audioEngine;
-    engine?.setKaraokeMode(karaokeEnabled, karaokeVocalLevel, karaokeIsolateVocals);
+    const isOriginalBypass =
+      !karaokeEnabled || (!karaokeIsolateVocals && Math.abs(karaokeVocalLevel - 1.0) < 0.01);
+    const effectiveLevel = isOriginalBypass
+      ? 1.0
+      : karaokeIsolateVocals
+      ? 2.0
+      : karaokeVocalLevel;
+    if (typeof engine?.setVocalLevel === 'function') {
+      engine.setVocalLevel(effectiveLevel, karaokeIsolateVocals || effectiveLevel >= 1.98);
+    } else {
+      engine?.setKaraokeMode(karaokeEnabled, karaokeVocalLevel, karaokeIsolateVocals);
+    }
     const stemReady = Boolean(
       currentSongId && MlAudioService.getCachedVocalStemSync(currentSongId)
     );
     setHasNeuralStem(stemReady);
-    if (!karaokeEnabled || !currentSongId || stemReady) {
+    if (isOriginalBypass || !currentSongId || stemReady) {
       setIsSeparatingVocals(false);
       return;
     }
@@ -391,8 +408,11 @@ export const NowPlayingScreen: React.FC<NowPlayingScreenProps> = memo(({ isOpen,
       .then((res) => {
         if (cancelled || !res) return;
         const absOffset = Math.abs(res.offsetMs);
-        if (res.confidence >= 0.35 && absOffset >= 250 && absOffset <= 15000) {
-          useLyricVisualizerStore.getState().setAutoSyncOffsetMs(res.offsetMs, songKey);
+        if (res.confidence >= 0.35 && absOffset >= 250 && absOffset <= 60000) {
+          // FIXED SIGN: SyncEngine adds autoSyncOffsetMs (effective = audioTime + offsetMs/1000),
+          // whereas autoSyncLyrics returns deltaMs = audioTime - lyricTime, so negate here.
+          const appliedMs = Math.max(-60000, Math.min(60000, Math.round(-res.offsetMs)));
+          useLyricVisualizerStore.getState().setAutoSyncOffsetMs(appliedMs, songKey);
         }
       })
       .catch(() => {});
@@ -1074,6 +1094,15 @@ export const NowPlayingScreen: React.FC<NowPlayingScreenProps> = memo(({ isOpen,
 
                 <span ref={remainingSpanRef}>-0:00</span>
               </div>
+
+              <div className="flex justify-center pt-1">
+                <MixWaveformPill
+                  telemetry={audioEngine?.getAutomixTelemetry?.()}
+                  fallbackActive={Boolean(autoMixStatus?.active)}
+                  fallbackTargetTitle={autoMixStatus?.targetTitle ?? null}
+                  onAbort={() => audioEngine?.abortAutomix?.()}
+                />
+              </div>
             </div>
 
             {/* Borderless Floating Transport Icons */}
@@ -1220,75 +1249,127 @@ export const NowPlayingScreen: React.FC<NowPlayingScreenProps> = memo(({ isOpen,
                       <span className="text-[10px] text-white/50">Live Audio & Mix</span>
                     </div>
 
-                    {/* 1. Karaoke Vocal Removal */}
+                    {/* 1. Real-Time Vocal / Karaoke Fader */}
                     <div className="rounded-xl bg-white/[0.04] border border-white/10 p-2.5 space-y-2">
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-1.5">
                           <Mic2 size={13} className="text-[#FA2D48]" />
-                          <span className="text-[11px] font-bold">Karaoke Vocal Removal</span>
+                          <span className="text-[11px] font-bold">Vocal Level Fader</span>
                         </div>
                         <button
                           type="button"
-                          onClick={() => setKaraokeEnabled((prev) => !prev)}
+                          onClick={() => {
+                            const nextEnabled = !karaokeEnabled;
+                            setKaraokeEnabled(nextEnabled);
+                            if (nextEnabled && Math.abs(karaokeVocalLevel - 1.0) < 0.02 && !karaokeIsolateVocals) {
+                              setKaraokeVocalLevel(0.0);
+                              void setSettingsVocalLevel(0.0);
+                            } else if (!nextEnabled) {
+                              setKaraokeIsolateVocals(false);
+                              setKaraokeVocalLevel(1.0);
+                              void setSettingsVocalLevel(1.0);
+                            }
+                          }}
                           className={`px-2 py-0.5 rounded-full text-[10px] font-bold transition-colors cursor-pointer ${
                             karaokeEnabled
                               ? 'bg-[#FA2D48] text-white'
                               : 'bg-white/10 text-white/70 hover:bg-white/20'
                           }`}
                         >
-                          {karaokeEnabled ? 'On' : 'Off'}
+                          {karaokeEnabled ? 'On' : 'Bypass'}
                         </button>
                       </div>
 
                       <div className="space-y-1">
                         <div className="flex items-center justify-between text-[10px] text-white/70">
-                          <span>Vocal Level</span>
+                          <span>
+                            {!karaokeEnabled || (!karaokeIsolateVocals && Math.abs(karaokeVocalLevel - 1.0) < 0.02)
+                              ? '100% Original (Zero-CPU Bypass)'
+                              : karaokeIsolateVocals || karaokeVocalLevel >= 1.98
+                              ? 'Acapella Solo'
+                              : karaokeVocalLevel <= 0.02
+                              ? '0% Instrumental'
+                              : karaokeVocalLevel < 1.0
+                              ? `${Math.round(karaokeVocalLevel * 100)}% Vocal`
+                              : 'Blend -> Acapella'}
+                          </span>
                           <span className="font-mono">{Math.round(karaokeVocalLevel * 100)}%</span>
                         </div>
                         <input
                           aria-label="Vocal Level"
                           type="range"
                           min="0"
-                          max="1"
+                          max="2"
                           step="0.02"
                           value={karaokeVocalLevel}
                           onChange={(e) => {
                             const v = parseFloat(e.target.value);
                             setKaraokeVocalLevel(v);
-                            if (!karaokeEnabled) setKaraokeEnabled(true);
+                            const isSolo = v >= 1.98;
+                            setKaraokeIsolateVocals(isSolo);
+                            setKaraokeEnabled(Math.abs(v - 1.0) >= 0.02 || isSolo);
+                            void setSettingsVocalLevel(v);
                           }}
                           className="w-full h-1.5 accent-[#FA2D48] bg-white/20 rounded-lg cursor-pointer"
                         />
                       </div>
 
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center justify-between gap-1.5">
                         <button
                           type="button"
                           onClick={() => {
-                            const nextIsolate = !karaokeIsolateVocals;
-                            setKaraokeIsolateVocals(nextIsolate);
-                            if (nextIsolate && karaokeVocalLevel < 0.1) {
-                              setKaraokeVocalLevel(1.0);
-                            } else if (!nextIsolate && karaokeVocalLevel > 0.9) {
-                              setKaraokeVocalLevel(0.0);
-                            }
-                            if (!karaokeEnabled) setKaraokeEnabled(true);
+                            setKaraokeEnabled(true);
+                            setKaraokeIsolateVocals(false);
+                            setKaraokeVocalLevel(0.0);
+                            void setSettingsVocalLevel(0.0);
                           }}
                           className={`px-2 py-0.5 rounded-md text-[10px] font-semibold transition-colors cursor-pointer ${
-                            karaokeIsolateVocals
+                            karaokeEnabled && !karaokeIsolateVocals && karaokeVocalLevel <= 0.05
+                              ? 'bg-[#FA2D48]/30 text-white border border-[#FA2D48]/50'
+                              : 'bg-white/5 text-white/70 hover:bg-white/15'
+                          }`}
+                        >
+                          0% Instrumental
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setKaraokeEnabled(false);
+                            setKaraokeIsolateVocals(false);
+                            setKaraokeVocalLevel(1.0);
+                            void setSettingsVocalLevel(1.0);
+                          }}
+                          className={`px-2 py-0.5 rounded-md text-[10px] font-semibold transition-colors cursor-pointer ${
+                            !karaokeEnabled || (!karaokeIsolateVocals && Math.abs(karaokeVocalLevel - 1.0) < 0.05)
                               ? 'bg-white/20 text-white'
                               : 'bg-white/5 text-white/70 hover:bg-white/15'
                           }`}
                         >
-                          {karaokeIsolateVocals ? 'Isolating Vocals' : 'Isolate Vocals'}
+                          100% Original
                         </button>
-                        <span className="text-[10px] text-white/50 truncate">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setKaraokeEnabled(true);
+                            setKaraokeIsolateVocals(true);
+                            setKaraokeVocalLevel(2.0);
+                            void setSettingsVocalLevel(2.0);
+                          }}
+                          className={`px-2 py-0.5 rounded-md text-[10px] font-semibold transition-colors cursor-pointer ${
+                            karaokeEnabled && (karaokeIsolateVocals || karaokeVocalLevel >= 1.98)
+                              ? 'bg-emerald-500/30 text-emerald-200 border border-emerald-400/50'
+                              : 'bg-white/5 text-white/70 hover:bg-white/15'
+                          }`}
+                        >
+                          Acapella Solo
+                        </button>
+                      </div>
+                      <div className="text-[10px] text-white/50 truncate">
                           {isSeparatingVocals
                             ? 'Neural stem…'
                             : hasNeuralStem
                             ? 'Neural Stem Ready'
-                            : 'Instant DSP'}
-                        </span>
+                            : 'Real-Time Pure-Rust STFT'}
                       </div>
                     </div>
 
@@ -1589,8 +1670,12 @@ export const NowPlayingScreen: React.FC<NowPlayingScreenProps> = memo(({ isOpen,
                         </button>
                         <button
                           type="button"
-                          onClick={() => shuffleUpNext()}
-                          className="px-2 py-0.5 rounded-md bg-white/10 text-white/75 hover:text-white cursor-pointer"
+                          onClick={() => toggleShuffle()}
+                          className={`px-2 py-0.5 rounded-md cursor-pointer transition-colors ${
+                            isShuffle
+                              ? 'bg-[var(--color-accent)]/25 text-[var(--color-accent)]'
+                              : 'bg-white/10 text-white/75 hover:text-white'
+                          }`}
                         >
                           Shuffle
                         </button>

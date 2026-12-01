@@ -148,6 +148,96 @@ export interface NativeLyricAutoSyncResult {
   confidence: number;
 }
 
+export interface NativeAutomixTelemetry {
+  state: 'idle' | 'arming' | 'lapping';
+  active: boolean;
+  crossfading: boolean;
+  outgoingTrackId: string | null;
+  incomingTrackId: string | null;
+  outgoingTitle: string | null;
+  incomingTitle: string | null;
+  progress: number;
+  outgoingRms: number;
+  incomingRms: number;
+  mode: 'auto' | 'loop_mix' | 'bass_swap' | 'equal_power';
+  bpmCurrent: number;
+  bpmTarget: number;
+  beatPhase: number;
+  vocalClashAvoided: boolean;
+}
+
+export interface NativeSabrTelemetry {
+  videoId: string;
+  client: string;
+  formatItag: number;
+  mimeType: string;
+  bitrate: number;
+  bytesDownloaded: number;
+  contentLength: number | null;
+  streamDurationMs: number;
+  rebufferCount: number;
+  recoveryCount: number;
+  seekCount: number;
+  usingSabrFallback: boolean;
+  lastError: string | null;
+}
+
+export interface NativeEngineSnapshot {
+  state: 'idle' | 'loading' | 'playing' | 'paused' | 'ended' | 'error';
+  trackId: string | null;
+  title: string | null;
+  codec: string | null;
+  positionMs: number;
+  durationMs: number;
+  bufferedMs: number;
+  sampleRate: number;
+  channels: number;
+  exclusiveModeRequested: boolean;
+  exclusiveActive: boolean;
+  activeOutputDevice: string | null;
+  fallbackReason: string | null;
+  underrunCount: number;
+  volume: number;
+  vocalLevel: number;
+  acapellaSolo: boolean;
+  lufsEnabled: boolean;
+  targetLufs: number;
+  measuredLufs: number | null;
+  truePeakLimiter: boolean;
+  automix: NativeAutomixTelemetry;
+  sabr: NativeSabrTelemetry | null;
+  lastError: string | null;
+}
+
+export interface NativeOutputDeviceInfo {
+  id: string;
+  name: string;
+  isDefault: boolean;
+  maxSampleRate: number;
+  minSampleRate: number;
+  channels: number;
+}
+
+export interface NativeProbedTrackMetadata {
+  title: string | null;
+  artist: string | null;
+  album: string | null;
+  albumArtist: string | null;
+  trackNumber: number | null;
+  year: number | null;
+  genre: string | null;
+  durationMs: number;
+  sampleRate: number;
+  bitDepth: number | null;
+  channels: number;
+  codec: string;
+  container: string;
+  bitrateKbps: number | null;
+  lossless: boolean;
+  artworkMime: string | null;
+  artworkBase64?: string | null;
+}
+
 export interface NativeCoreBindings {
   nativeCoreVersion(): string;
   autoeqInit(candidatePaths?: string[]): NativeAutoEqStatus;
@@ -205,6 +295,50 @@ export interface NativeCoreBindings {
     envelopeFps: number,
     lineStartTimesSec: number[]
   ): NativeLyricAutoSyncResult;
+  nativeAudioLoadLocal?: (
+    trackId: string,
+    filePath: string,
+    title?: string | null,
+    autoplay?: boolean
+  ) => Promise<string>;
+  nativeAudioLoadYoutube?: (
+    trackId: string,
+    videoId: string,
+    cookie?: string | null,
+    poToken?: string | null,
+    visitorData?: string | null,
+    title?: string | null,
+    autoplay?: boolean
+  ) => Promise<string>;
+  nativeAudioPreloadNextLocal?: (
+    trackId: string,
+    filePath: string,
+    title?: string | null
+  ) => Promise<string>;
+  probeTrackMetadataJson?: (filePath: string) => Promise<string>;
+  nativeAudioPlay?: () => boolean;
+  nativeAudioPause?: () => boolean;
+  nativeAudioStop?: () => boolean;
+  nativeAudioSeekMs?: (positionMs: number) => number;
+  nativeAudioSetVolume?: (volume: number) => boolean;
+  nativeAudioSetEq?: (enabled: boolean, preampDb: number, gainsDb: number[]) => boolean;
+  nativeAudioSetAutoeq?: (filters: NativeAutoEqFilter[]) => boolean;
+  nativeAudioSetVocalLevel?: (level: number) => boolean;
+  nativeAudioSetAcapellaSolo?: (solo: boolean) => boolean;
+  nativeAudioSetLoudness?: (enabled: boolean, targetLufs: number, truePeakLimiter: boolean) => boolean;
+  nativeAudioSetExclusiveMode?: (enabled: boolean) => boolean;
+  nativeAudioSetOutputDevice?: (deviceName?: string | null) => boolean;
+  nativeAudioSetAutomixConfig?: (
+    enabled: boolean,
+    style: string,
+    preferredBars: number,
+    maxRampBpmPerBar: number
+  ) => boolean;
+  nativeAudioAbortAutomix?: () => boolean;
+  nativeAudioGetStateJson?: () => string;
+  nativeAudioGetSpectrum?: () => Float32Array;
+  nativeAudioGetWaveform?: () => Float32Array;
+  nativeAudioListDevicesJson?: () => string;
 }
 
 export interface NativeCoreInfo {
@@ -321,4 +455,167 @@ export function resetNativeCoreForTests(): void {
   hasAttemptedLoad = false;
   loadedPath = null;
   loadError = null;
+}
+
+export function isNativeAudioAvailable(): boolean {
+  const core = getNativeCore();
+  return Boolean(core && typeof core.nativeAudioGetStateJson === 'function');
+}
+
+export async function nativeAudioLoadLocal(
+  trackId: string,
+  filePath: string,
+  title?: string | null,
+  autoplay = true
+): Promise<NativeEngineSnapshot | null> {
+  const core = getNativeCore();
+  if (!core?.nativeAudioLoadLocal) return null;
+  const json = await core.nativeAudioLoadLocal(trackId, filePath, title ?? null, autoplay);
+  return JSON.parse(json) as NativeEngineSnapshot;
+}
+
+export async function nativeAudioLoadYoutube(
+  trackId: string,
+  videoId: string,
+  opts?: {
+    cookie?: string | null;
+    poToken?: string | null;
+    visitorData?: string | null;
+    title?: string | null;
+    autoplay?: boolean;
+  }
+): Promise<NativeEngineSnapshot | null> {
+  const core = getNativeCore();
+  if (!core?.nativeAudioLoadYoutube) return null;
+  const json = await core.nativeAudioLoadYoutube(
+    trackId,
+    videoId,
+    opts?.cookie ?? null,
+    opts?.poToken ?? null,
+    opts?.visitorData ?? null,
+    opts?.title ?? null,
+    opts?.autoplay ?? true
+  );
+  return JSON.parse(json) as NativeEngineSnapshot;
+}
+
+export async function nativeAudioPreloadNextLocal(
+  trackId: string,
+  filePath: string,
+  title?: string | null
+): Promise<Record<string, any> | null> {
+  const core = getNativeCore();
+  if (!core?.nativeAudioPreloadNextLocal) return null;
+  const json = await core.nativeAudioPreloadNextLocal(trackId, filePath, title ?? null);
+  return JSON.parse(json) as Record<string, any>;
+}
+
+export async function probeTrackMetadataNative(
+  filePath: string
+): Promise<NativeProbedTrackMetadata | null> {
+  const core = getNativeCore();
+  if (!core?.probeTrackMetadataJson) return null;
+  const json = await core.probeTrackMetadataJson(filePath);
+  return JSON.parse(json) as NativeProbedTrackMetadata;
+}
+
+export function nativeAudioPlay(): boolean {
+  return Boolean(getNativeCore()?.nativeAudioPlay?.());
+}
+
+export function nativeAudioPause(): boolean {
+  return Boolean(getNativeCore()?.nativeAudioPause?.());
+}
+
+export function nativeAudioStop(): boolean {
+  return Boolean(getNativeCore()?.nativeAudioStop?.());
+}
+
+export function nativeAudioSeekMs(positionMs: number): number {
+  const core = getNativeCore();
+  if (!core?.nativeAudioSeekMs) return 0;
+  return core.nativeAudioSeekMs(positionMs);
+}
+
+export function nativeAudioSetVolume(volume: number): boolean {
+  return Boolean(getNativeCore()?.nativeAudioSetVolume?.(volume));
+}
+
+export function nativeAudioSetEq(enabled: boolean, preampDb: number, gainsDb: number[]): boolean {
+  return Boolean(getNativeCore()?.nativeAudioSetEq?.(enabled, preampDb, gainsDb));
+}
+
+export function nativeAudioSetAutoeq(filters: NativeAutoEqFilter[]): boolean {
+  return Boolean(getNativeCore()?.nativeAudioSetAutoeq?.(filters));
+}
+
+export function nativeAudioSetVocalLevel(level: number): boolean {
+  return Boolean(getNativeCore()?.nativeAudioSetVocalLevel?.(level));
+}
+
+export function nativeAudioSetAcapellaSolo(solo: boolean): boolean {
+  return Boolean(getNativeCore()?.nativeAudioSetAcapellaSolo?.(solo));
+}
+
+export function nativeAudioSetLoudness(
+  enabled: boolean,
+  targetLufs: number,
+  truePeakLimiter: boolean
+): boolean {
+  return Boolean(getNativeCore()?.nativeAudioSetLoudness?.(enabled, targetLufs, truePeakLimiter));
+}
+
+export function nativeAudioSetExclusiveMode(enabled: boolean): boolean {
+  return Boolean(getNativeCore()?.nativeAudioSetExclusiveMode?.(enabled));
+}
+
+export function nativeAudioSetOutputDevice(deviceName?: string | null): boolean {
+  return Boolean(getNativeCore()?.nativeAudioSetOutputDevice?.(deviceName ?? null));
+}
+
+export function nativeAudioSetAutomixConfig(
+  enabled: boolean,
+  style: string,
+  preferredBars: number,
+  maxRampBpmPerBar = 2.5
+): boolean {
+  return Boolean(
+    getNativeCore()?.nativeAudioSetAutomixConfig?.(enabled, style, preferredBars, maxRampBpmPerBar)
+  );
+}
+
+export function nativeAudioAbortAutomix(): boolean {
+  return Boolean(getNativeCore()?.nativeAudioAbortAutomix?.());
+}
+
+export function nativeAudioGetState(): NativeEngineSnapshot | null {
+  const core = getNativeCore();
+  if (!core?.nativeAudioGetStateJson) return null;
+  try {
+    return JSON.parse(core.nativeAudioGetStateJson()) as NativeEngineSnapshot;
+  } catch {
+    return null;
+  }
+}
+
+export function nativeAudioGetSpectrum(): number[] {
+  const core = getNativeCore();
+  if (!core?.nativeAudioGetSpectrum) return [];
+  return Array.from(core.nativeAudioGetSpectrum());
+}
+
+export function nativeAudioGetWaveform(): number[] {
+  const core = getNativeCore();
+  if (!core?.nativeAudioGetWaveform) return [];
+  return Array.from(core.nativeAudioGetWaveform());
+}
+
+export function nativeAudioListDevices(): NativeOutputDeviceInfo[] {
+  const core = getNativeCore();
+  if (!core?.nativeAudioListDevicesJson) return [];
+  try {
+    return JSON.parse(core.nativeAudioListDevicesJson()) as NativeOutputDeviceInfo[];
+  } catch {
+    return [];
+  }
 }

@@ -1,18 +1,19 @@
 # WaveForm Desktop Architecture & Release Roadmap
 
-## v1.3.9 — Current: Windows CI, Discord Presence & Lyrics Sync
+## v1.3.9 — Windows CI, Discord Presence & Lyrics Sync
 - **Permanent Windows CI fix:** Bundled 7-Zip discovery and mandatory staging, Cargo caching, native-core verification, complete release asset checks, and idempotent tag or manual GitHub publishing.
 - **Four-state Discord Rich Presence:** Smart lifecycle across playing (with non-duplicated album text), paused (0–120s with mini-player progress bar and no countdown), browsing (route-mapped activity after 120s), and idle (auto-clear after 5 minutes or minimized idle, restoring immediately on interaction or resume).
 - **BitChord-inspired Lyrics Sync Overhaul:** Prefer official studio audio (ATV) over music videos, syllable-first provider waterfall (BetterLyrics, PaxSenix, LyricsPlus, SimpMusic, LRCLIB, NetEase, KuGou, InnerTube) with ELRC word parsing, hardware audio-output latency compensation, and persisted per-track provider pinning & sync offset.
 - **v1.3.8 hardening:** Carry forward navigation-map polish, audio-muxed exports, AutoEQ device switching, and collaborative Listen Together improvements.
 
 ## v1.4.0 — Pure-Rust Audio Engine, Smart DJ & Halftone Tribute
-### v1.4.0-beta.1 — Audio engine and performance
-- Build a pure-Rust `symphonia` + `cpal` audio engine with Rust SABR transport.
-- Add ALAC/M4A/OGG and cover-art probing plus a `waveform-verify` CLI.
-- Deliver beat-locked Smart DJ Automix with ONNX beat detection and vocal-clash avoidance, LoopMix, bass-swap sweeps, and a MixWaveform pill.
-- Add a Live Vocal/Karaoke Fader from 0% to 100% with Acapella Solo.
-- Support WASAPI Exclusive output, EBU R128 LUFS metering, and a true-peak limiter.
+### v1.4.0-beta.1 — Current Pre-Release: Audio Engine, Smart DJ & Lyrics/Sync Overhaul
+- **Pure-Rust audio engine:** `symphonia` + `symphonia-opus` + `cpal` + WASAPI Exclusive output (with seamless shared-mode & Web Audio fallback), hardware `consumed_frames` clock, gapless pre-decode, live EQ/AutoEQ, and native Rust SABR/UMP YouTube transport.
+- **Native probing & verification:** ALAC/M4A/OGG/Opus/FLAC/MP3/WAV cover-art and metadata probing plus `waveform-verify` CLI diagnostics.
+- **Beat-locked Smart DJ Automix:** ONNX beat detection & vocal-clash avoidance (`Idle -> Arming -> Lapping`), LoopMix, `<= 2.5 BPM/bar` ramp, 200 Hz Butterworth bass-swap sweeps, equal-power fallback, and interactive `MixWaveformPill` with instant abort.
+- **Real-time Vocal/Karaoke Fader & Loudness:** Continuous `0.0` (0% Instrumental) -> `1.0` (100% Original zero-CPU bypass) -> `2.0` (Acapella Solo), EBU R128 (`-14 LUFS`) normalization, and `-0.3 dBTP` soft true-peak limiter.
+- **SemVer 2.0.0 Pre-Release Updater & Session Continuity:** `/releases?per_page=20` beta opt-in channel with `BETA` badge, compact auto-dismissing `"Updated to vX.Y.Z"` toast (non-retriggering), unified single-source-of-truth shuffle, and clean empty cold boot (restoring session only across auto-update relaunches).
+- **Multilingual & Hindi Lyrics Polish:** Real English meaning translation (`Original | Romanized | English` with Hinglish `sl=hi` retry & glossary), Unicode/Devanagari/Hinglish iOS emoji reactions, Bollywood title cleaning, resolved-duration refetch, `±60s` sync offsets, Auto-Align to Vocals, and Classic Lyrics `Sync to Now`.
 
 ### v1.4.0-beta.2 — Halftone Minimalist Tribute
 - Add Halftone Analogue Ink/Pulp styling in Editorial and Halftone Phosphor in CRT, plus optional primary-color dithered cover art.

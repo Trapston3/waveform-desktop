@@ -28,6 +28,7 @@ import { useNavigationStore } from '../../state/navigationStore';
 import { useSettingsStore } from '../../state/settingsStore';
 import { useThemeStore } from '../theme/Theme';
 import { SyllableLyricsEngine } from '../player/SyllableLyricsEngine';
+import { MixWaveformPill } from '../player/MixWaveformPill';
 import type { Song } from '../../models/Song';
 import type { ContextMenuQueueContext } from '../hooks/useContextMenu';
 
@@ -135,10 +136,12 @@ export const RightSidecar: React.FC<RightSidecarProps> = memo(({
     reorderQueue,
     moveTrackUp,
     moveTrackDown,
-    shuffleUpNext,
     toggleAutoplay,
     clearQueue,
   } = useQueueStore();
+  const isShuffle = useQueueStore((s) => s.isShuffled);
+  const toggleShuffle = useQueueStore((s) => s.toggleShuffle);
+  const audioEngine = usePlayerStore((s) => s.audioEngine);
   const createPlaylistWithSongs = useLibraryStore((s) => s.createPlaylistWithSongs);
   const { lyricsData, isLoading, fetchLyricsForTrack } = useLyricsStore();
   const pinnedProvider = useLyricsStore(
@@ -427,9 +430,13 @@ export const RightSidecar: React.FC<RightSidecarProps> = memo(({
                 </button>
                 <button
                   type="button"
-                  onClick={() => shuffleUpNext()}
-                  title="Shuffle Up Next"
-                  className="p-1.5 rounded-md text-[var(--color-on-surface-variant)] hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                  onClick={() => toggleShuffle()}
+                  title={isShuffle ? 'Disable Shuffle' : 'Shuffle Queue'}
+                  className={`p-1.5 rounded-md transition-colors cursor-pointer ${
+                    isShuffle
+                      ? 'bg-[var(--color-accent)]/20 text-[var(--color-accent)]'
+                      : 'text-[var(--color-on-surface-variant)] hover:text-white hover:bg-white/10'
+                  }`}
                 >
                   <Shuffle size={12} />
                 </button>
@@ -453,14 +460,12 @@ export const RightSidecar: React.FC<RightSidecarProps> = memo(({
               </div>
             </div>
 
-            {autoMixStatus?.active && (
-              <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[var(--color-accent)]/15 border border-[var(--color-accent)]/40 text-[11px] font-semibold text-white animate-pulse">
-                <Sparkles size={12} className="text-[var(--color-accent)] shrink-0" />
-                <span className="truncate">
-                  Mixing into {autoMixStatus.targetTitle || 'next track'}...
-                </span>
-              </div>
-            )}
+            <MixWaveformPill
+              telemetry={audioEngine?.getAutomixTelemetry?.()}
+              fallbackActive={Boolean(autoMixStatus?.active)}
+              fallbackTargetTitle={autoMixStatus?.targetTitle ?? null}
+              onAbort={() => audioEngine?.abortAutomix?.()}
+            />
 
             {/* Current Playing Item Card */}
             {currentPlaying && (

@@ -11,6 +11,63 @@ export interface DeviceAutoEqProfileBinding {
   preampDb?: number;
 }
 
+export type AudioEngineBackend = 'native_rust' | 'web_audio';
+
+export interface AudioEngineSettings {
+  backend: AudioEngineBackend;
+  exclusiveMode: boolean;
+  targetLufs: number;
+  loudnessNormalization: boolean;
+  truePeakLimiter: boolean;
+}
+
+export interface UpdatesSettings {
+  includeBetaUpdates: boolean;
+}
+
+export type MlAutomixTransitionBars = 8 | 16;
+export type MlAutomixStyle = 'auto' | 'loop_mix' | 'bass_swap' | 'equal_power';
+
+export interface MlAudioSettings {
+  vocalLevel: number;
+  automixEnabled: boolean;
+  automixTransitionBars: MlAutomixTransitionBars;
+  automixStyle: MlAutomixStyle;
+}
+
+export const DEFAULT_AUDIO_ENGINE_SETTINGS: AudioEngineSettings = {
+  backend: 'native_rust',
+  exclusiveMode: false,
+  targetLufs: -14,
+  loudnessNormalization: true,
+  truePeakLimiter: true,
+};
+
+export const DEFAULT_UPDATES_SETTINGS: UpdatesSettings = {
+  includeBetaUpdates: false,
+};
+
+export const DEFAULT_ML_AUDIO_SETTINGS: MlAudioSettings = {
+  vocalLevel: 1.0,
+  automixEnabled: false,
+  automixTransitionBars: 8,
+  automixStyle: 'auto',
+};
+
+/**
+ * Returns true if beta/pre-release updates should be included.
+ * Automatically enabled whenever the running app version contains a SemVer pre-release tag ("-").
+ */
+export function isEffectiveBetaUpdatesEnabled(
+  includeBetaUpdates: boolean,
+  currentVersion?: string | null
+): boolean {
+  if (includeBetaUpdates) return true;
+  const cleaned = String(currentVersion ?? '').trim().split('+')[0];
+  const dashIdx = cleaned.indexOf('-');
+  return dashIdx >= 0 && cleaned.slice(dashIdx + 1).trim().length > 0;
+}
+
 export interface AppSettings {
   // Appearance & Theme (11 items)
   'appearance.themeMode': 'dark' | 'light' | 'system';
@@ -118,6 +175,25 @@ export interface AppSettings {
   'ui.enable3dCoverFlow': boolean;
   'ui.enableCanvasVideo': boolean;
   'ui.defaultHomeTab': string;
+
+  // Native Audio Engine (v1.4)
+  audioEngine: AudioEngineSettings;
+  'audioEngine.backend': AudioEngineBackend;
+  'audioEngine.exclusiveMode': boolean;
+  'audioEngine.targetLufs': number;
+  'audioEngine.loudnessNormalization': boolean;
+  'audioEngine.truePeakLimiter': boolean;
+
+  // Updates (v1.4)
+  updates: UpdatesSettings;
+  'updates.includeBetaUpdates': boolean;
+
+  // ML Audio & Automix (v1.4)
+  mlAudio: MlAudioSettings;
+  'mlAudio.vocalLevel': number;
+  'mlAudio.automixEnabled': boolean;
+  'mlAudio.automixTransitionBars': MlAutomixTransitionBars;
+  'mlAudio.automixStyle': MlAutomixStyle;
 
   // Extensible for future addons
   [key: string]: unknown;
@@ -238,21 +314,87 @@ export const defaultAppSettings: AppSettings = {
   'ui.enable3dCoverFlow': true,
   'ui.enableCanvasVideo': true,
   'ui.defaultHomeTab': 'Home',
+
+  // Native Audio Engine (v1.4)
+  audioEngine: { ...DEFAULT_AUDIO_ENGINE_SETTINGS },
+  'audioEngine.backend': DEFAULT_AUDIO_ENGINE_SETTINGS.backend,
+  'audioEngine.exclusiveMode': DEFAULT_AUDIO_ENGINE_SETTINGS.exclusiveMode,
+  'audioEngine.targetLufs': DEFAULT_AUDIO_ENGINE_SETTINGS.targetLufs,
+  'audioEngine.loudnessNormalization': DEFAULT_AUDIO_ENGINE_SETTINGS.loudnessNormalization,
+  'audioEngine.truePeakLimiter': DEFAULT_AUDIO_ENGINE_SETTINGS.truePeakLimiter,
+
+  // Updates (v1.4)
+  updates: { ...DEFAULT_UPDATES_SETTINGS },
+  'updates.includeBetaUpdates': DEFAULT_UPDATES_SETTINGS.includeBetaUpdates,
+
+  // ML Audio & Automix (v1.4)
+  mlAudio: { ...DEFAULT_ML_AUDIO_SETTINGS },
+  'mlAudio.vocalLevel': DEFAULT_ML_AUDIO_SETTINGS.vocalLevel,
+  'mlAudio.automixEnabled': DEFAULT_ML_AUDIO_SETTINGS.automixEnabled,
+  'mlAudio.automixTransitionBars': DEFAULT_ML_AUDIO_SETTINGS.automixTransitionBars,
+  'mlAudio.automixStyle': DEFAULT_ML_AUDIO_SETTINGS.automixStyle,
 };
 
 export const DEFAULT_SETTINGS = defaultAppSettings;
+
+function normalizeAudioEngineBackend(value: unknown): AudioEngineBackend {
+  return value === 'web_audio' ? 'web_audio' : 'native_rust';
+}
+
+function clampTargetLufs(value: unknown): number {
+  const num = typeof value === 'number' && Number.isFinite(value) ? value : -14;
+  return Math.max(-23, Math.min(-9, num));
+}
+
+function clampVocalLevel(value: unknown): number {
+  const num = typeof value === 'number' && Number.isFinite(value) ? value : 1.0;
+  return Math.max(0, Math.min(2, num));
+}
+
+function normalizeMlTransitionBars(value: unknown): MlAutomixTransitionBars {
+  return value === 16 ? 16 : 8;
+}
+
+function normalizeMlAutomixStyle(value: unknown): MlAutomixStyle {
+  if (value === 'loop_mix' || value === 'bass_swap' || value === 'equal_power') {
+    return value;
+  }
+  return 'auto';
+}
 
 /**
  * Validates and merges user settings delta into current settings.
  * Enforces strict type consistency with defaultAppSettings.
  */
 export function mergeSettings(current: AppSettings, delta: Partial<AppSettings>): AppSettings {
-  const updated: AppSettings = { ...current };
+  const updated: AppSettings = {
+    ...current,
+    audioEngine: { ...DEFAULT_AUDIO_ENGINE_SETTINGS, ...(current.audioEngine || {}) },
+    updates: { ...DEFAULT_UPDATES_SETTINGS, ...(current.updates || {}) },
+    mlAudio: { ...DEFAULT_ML_AUDIO_SETTINGS, ...(current.mlAudio || {}) },
+  };
   for (const [key, value] of Object.entries(delta)) {
     if (key in defaultAppSettings) {
       const defaultVal = defaultAppSettings[key];
       if (defaultVal === null || typeof value === typeof defaultVal) {
-        (updated as Record<string, unknown>)[key] = value;
+        if (key === 'audioEngine' && value && typeof value === 'object') {
+          updated.audioEngine = {
+            ...updated.audioEngine,
+            ...(value as Partial<AudioEngineSettings>),
+          };
+        } else if (key === 'updates' && value && typeof value === 'object') {
+          updated.updates = {
+            ...updated.updates,
+            ...(value as Partial<UpdatesSettings>),
+          };
+        } else if (key === 'mlAudio' && value && typeof value === 'object') {
+          updated.mlAudio = {
+            ...updated.mlAudio,
+            ...(value as Partial<MlAudioSettings>),
+          };
+        } else {
+          (updated as Record<string, unknown>)[key] = value;
+        }
       } else {
         throw new TypeError(
           `Invalid type for setting '${key}': expected ${typeof defaultVal}, got ${typeof value}`
@@ -290,5 +432,99 @@ export function mergeSettings(current: AppSettings, delta: Partial<AppSettings>)
   } else if ('dsp.deviceAutoEqProfiles' in delta && !('deviceAutoEqProfiles' in delta)) {
     updated.deviceAutoEqProfiles = { ...(updated['dsp.deviceAutoEqProfiles'] || {}) };
   }
+
+  // Bidirectional sync for audioEngine <-> audioEngine.*
+  const resolvedAudioEngine: AudioEngineSettings = {
+    backend: normalizeAudioEngineBackend(
+      'audioEngine.backend' in delta
+        ? updated['audioEngine.backend']
+        : 'audioEngine' in delta
+          ? updated.audioEngine.backend
+          : updated.audioEngine?.backend ?? updated['audioEngine.backend']
+    ),
+    exclusiveMode: Boolean(
+      'audioEngine.exclusiveMode' in delta
+        ? updated['audioEngine.exclusiveMode']
+        : 'audioEngine' in delta
+          ? updated.audioEngine.exclusiveMode
+          : updated.audioEngine?.exclusiveMode ?? updated['audioEngine.exclusiveMode']
+    ),
+    targetLufs: clampTargetLufs(
+      'audioEngine.targetLufs' in delta
+        ? updated['audioEngine.targetLufs']
+        : 'audioEngine' in delta
+          ? updated.audioEngine.targetLufs
+          : updated.audioEngine?.targetLufs ?? updated['audioEngine.targetLufs']
+    ),
+    loudnessNormalization: Boolean(
+      'audioEngine.loudnessNormalization' in delta
+        ? updated['audioEngine.loudnessNormalization']
+        : 'audioEngine' in delta
+          ? updated.audioEngine.loudnessNormalization
+          : updated.audioEngine?.loudnessNormalization ?? updated['audioEngine.loudnessNormalization']
+    ),
+    truePeakLimiter: Boolean(
+      'audioEngine.truePeakLimiter' in delta
+        ? updated['audioEngine.truePeakLimiter']
+        : 'audioEngine' in delta
+          ? updated.audioEngine.truePeakLimiter
+          : updated.audioEngine?.truePeakLimiter ?? updated['audioEngine.truePeakLimiter']
+    ),
+  };
+  updated.audioEngine = resolvedAudioEngine;
+  updated['audioEngine.backend'] = resolvedAudioEngine.backend;
+  updated['audioEngine.exclusiveMode'] = resolvedAudioEngine.exclusiveMode;
+  updated['audioEngine.targetLufs'] = resolvedAudioEngine.targetLufs;
+  updated['audioEngine.loudnessNormalization'] = resolvedAudioEngine.loudnessNormalization;
+  updated['audioEngine.truePeakLimiter'] = resolvedAudioEngine.truePeakLimiter;
+
+  // Bidirectional sync for updates <-> updates.includeBetaUpdates
+  const includeBeta = Boolean(
+    'updates.includeBetaUpdates' in delta
+      ? updated['updates.includeBetaUpdates']
+      : 'updates' in delta
+        ? updated.updates.includeBetaUpdates
+        : updated.updates?.includeBetaUpdates ?? updated['updates.includeBetaUpdates']
+  );
+  updated.updates = { includeBetaUpdates: includeBeta };
+  updated['updates.includeBetaUpdates'] = includeBeta;
+
+  // Bidirectional sync for mlAudio <-> mlAudio.*
+  const resolvedMlAudio: MlAudioSettings = {
+    vocalLevel: clampVocalLevel(
+      'mlAudio.vocalLevel' in delta
+        ? updated['mlAudio.vocalLevel']
+        : 'mlAudio' in delta
+          ? updated.mlAudio.vocalLevel
+          : updated.mlAudio?.vocalLevel ?? updated['mlAudio.vocalLevel']
+    ),
+    automixEnabled: Boolean(
+      'mlAudio.automixEnabled' in delta
+        ? updated['mlAudio.automixEnabled']
+        : 'mlAudio' in delta
+          ? updated.mlAudio.automixEnabled
+          : updated.mlAudio?.automixEnabled ?? updated['mlAudio.automixEnabled']
+    ),
+    automixTransitionBars: normalizeMlTransitionBars(
+      'mlAudio.automixTransitionBars' in delta
+        ? updated['mlAudio.automixTransitionBars']
+        : 'mlAudio' in delta
+          ? updated.mlAudio.automixTransitionBars
+          : updated.mlAudio?.automixTransitionBars ?? updated['mlAudio.automixTransitionBars']
+    ),
+    automixStyle: normalizeMlAutomixStyle(
+      'mlAudio.automixStyle' in delta
+        ? updated['mlAudio.automixStyle']
+        : 'mlAudio' in delta
+          ? updated.mlAudio.automixStyle
+          : updated.mlAudio?.automixStyle ?? updated['mlAudio.automixStyle']
+    ),
+  };
+  updated.mlAudio = resolvedMlAudio;
+  updated['mlAudio.vocalLevel'] = resolvedMlAudio.vocalLevel;
+  updated['mlAudio.automixEnabled'] = resolvedMlAudio.automixEnabled;
+  updated['mlAudio.automixTransitionBars'] = resolvedMlAudio.automixTransitionBars;
+  updated['mlAudio.automixStyle'] = resolvedMlAudio.automixStyle;
+
   return updated;
 }

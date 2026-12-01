@@ -5,6 +5,7 @@
 // Never falls back to flat system Segoe UI fillText for emojis.
 
 import { drawRoundedRectPath } from './styleInterface';
+import { resolveContextualEmoji, type SemanticLineInput } from './lyricSemantics';
 
 const APPLE_CDN_BASE = 'https://cdn.jsdelivr.net/npm/emoji-datasource-apple@15.1.2/img/apple/64';
 
@@ -108,6 +109,36 @@ function requestEmojiImage(emoji: string): HTMLImageElement | null {
 export function preloadAppleEmojis(emojis: readonly string[]): void {
   for (let i = 0; i < emojis.length; i++) {
     requestEmojiImage(emojis[i]);
+  }
+}
+
+/**
+ * Resolves the contextual Apple emoji for a lyric line by inspecting
+ * original text, translatedText, and romanizedText together.
+ */
+export function resolveLineEmoji(
+  line: SemanticLineInput,
+  seed = 0,
+  translatedText?: string | null,
+  romanizedText?: string | null
+): string | null {
+  return resolveContextualEmoji(line, seed, translatedText, romanizedText);
+}
+
+/**
+ * Preloads Apple emoji textures for all contextual emojis resolved across lyric lines
+ * (combining original text, translatedText, and romanizedText).
+ */
+export function preloadLineEmojis(
+  lines: readonly SemanticLineInput[],
+  seed = 0
+): void {
+  if (!Array.isArray(lines) || lines.length === 0) return;
+  for (let i = 0; i < lines.length; i++) {
+    const emoji = resolveContextualEmoji(lines[i], seed + i * 37);
+    if (emoji) {
+      requestEmojiImage(emoji);
+    }
   }
 }
 

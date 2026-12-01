@@ -23,8 +23,14 @@ import { useLibraryStore } from '../../state/libraryStore';
 import { useNavigationStore } from '../../state/navigationStore';
 import { usePlayerStore } from '../../state/playerStore';
 import { useQueueStore } from '../../state/queueStore';
-import { useSettingsStore } from '../../state/settingsStore';
-import { saveSyncSession } from '../../utils/sessionPersistence';
+import { useLyricsStore } from '../../state/lyricsStore';
+import { useSettingsStore, useUpdateStore } from '../../state/settingsStore';
+import {
+  consumePendingUpdateSession,
+  savePendingUpdateSession,
+  saveSyncSession,
+  type PersistedPlaybackSession,
+} from '../../utils/sessionPersistence';
 import { getPlatformBridge, hasPlatformBridge } from '../../platform/index';
 
 const DISCORD_SETTING_KEYS = [
@@ -58,6 +64,36 @@ function resolveDurationSec(trackDurationSec: unknown, fallbackDurationMs: numbe
   return fallbackDurationMs > 0 ? fallbackDurationMs / 1000 : 0;
 }
 
+function buildSessionSnapshot(): PersistedPlaybackSession {
+  const p = usePlayerStore.getState();
+  const q = useQueueStore.getState();
+  const enginePos = p.audioEngine ? p.audioEngine.getCurrentPositionMs() : p.positionMs;
+  const currentPos = enginePos > 0 ? enginePos : (p.pendingResumePositionMs ?? p.positionMs);
+  return {
+    version: 1,
+    savedAt: Date.now(),
+    player: {
+      currentTrack: p.currentTrack,
+      positionMs: currentPos,
+      durationMs: p.durationMs,
+      volume: p.volume,
+      isMuted: p.isMuted,
+      preMuteVolume: p.preMuteVolume,
+      isShuffle: p.isShuffle,
+      repeatMode: p.repeatMode,
+      playbackState: 'PAUSED',
+    },
+    queue: {
+      tiers: q.tiers,
+      currentSong: q.currentSong,
+      currentTier: q.currentTier,
+      currentIndex: q.currentIndex,
+      history: q.history.slice(0, 50),
+      context: q.context,
+    },
+  };
+}
+
 export function useAudioController() {
   const isInitialized = useRef(false);
   const discordRpcRef = useRef<DiscordRpcService | null>(null);
@@ -80,16 +116,92 @@ export function useAudioController() {
     void useOfflineCacheStore.getState().refreshStats().catch(() => {});
 
     const engine = usePlayerStore.getState().audioEngine;
-    if (engine && player.currentTrack) {
-      const restoredTrack = player.currentTrack;
-      const restoredPosMs = player.pendingResumePositionMs ?? player.positionMs;
-      // Ensure bridge singleton is initialized and registered for forceResync
-      const bridge = getSharedWaveFormPlaybackBridge();
+    const bridge = getSharedWaveFormPlaybackBridge();
+    if (engine) {
       engine.onResumeResetToZeroCallback = () => {
         usePlayerStore.getState().syncPositionFromEngine(0);
         bridge.forceResync(0);
       };
+    }
 
+    // Update-only session restore: normal cold boot clears startup queue,
+    // while relaunch after auto-update (--updated-from) seamlessly restores previous queue & position.
+    void (async () => {
+      try {
+        let isUpdateRelaunch = false;
+        if (hasPlatformBridge()) {
+          const updState = await getPlatformBridge().updaterGetState?.();
+          isUpdateRelaunch = Boolean(updState?.updatedFromVersion);
+        }
+        const restored = consumePendingUpdateSession(isUpdateRelaunch);
+        if (!restored?.player?.currentTrack || usePlayerStore.getState().currentTrack) {
+          return;
+        }
+        useQueueStore.getState().restoreSessionSnapshot(restored);
+        const restoredTrack = restored.player.currentTrack;
+        const restoredPosMs = restored.player.positionMs || 0;
+        usePlayerStore.setState({
+          currentTrack: restoredTrack,
+          positionMs: restoredPosMs,
+          pendingResumePositionMs: restoredPosMs > 0 ? restoredPosMs : null,
+          durationMs: restored.player.durationMs || 0,
+          volume: restored.player.volume ?? 0.85,
+          isMuted: Boolean(restored.player.isMuted),
+          preMuteVolume: restored.player.preMuteVolume ?? 0.85,
+          isShuffle: useQueueStore.getState().isShuffled,
+          repeatMode: restored.player.repeatMode || 'off',
+          playbackState: 'PAUSED',
+        });
+        await usePlayerStore.getState().prepareRestoredTrack(restoredTrack, restoredPosMs);
+        if (isDeadOrStaleRestoredStreamUrl(restoredTrack.streamUrl)) {
+          const resolver = new StreamResolver();
+          const resolved = await resolver.resolve(
+            restoredTrack.videoId,
+            restoredTrack.title,
+            restoredTrack.artist,
+            restoredTrack.durationSec
+          );
+          const latest = usePlayerStore.getState();
+          if (
+            resolved?.url &&
+            latest.currentTrack?.videoId === restoredTrack.videoId &&
+            latest.playbackState !== 'PLAYING'
+          ) {
+            const freshTrack = {
+              ...latest.currentTrack,
+              streamUrl: resolved.url,
+              sourceQuality: resolved.quality || latest.currentTrack.sourceQuality,
+            };
+            usePlayerStore.setState({
+              currentTrack: freshTrack,
+              activeStreamQuality: freshTrack.sourceQuality || null,
+            });
+            await engine?.loadTrack(freshTrack as any, 'active');
+            if (restoredPosMs > 0 && usePlayerStore.getState().pendingResumePositionMs !== null) {
+              engine?.setPendingResumePosition(restoredPosMs / 1000);
+              engine?.applyPendingResumeSeek();
+            }
+          }
+        }
+      } catch {
+        // Non-fatal update session restore guard
+      }
+    })();
+
+    let savedBeforeUpdate = false;
+    const unsubUpdate = useUpdateStore.subscribe((updState) => {
+      const status = updState?.state?.status;
+      if ((status === 'downloading' || status === 'installing') && !savedBeforeUpdate) {
+        savedBeforeUpdate = true;
+        savePendingUpdateSession(buildSessionSnapshot());
+      } else if (status === 'idle' || status === 'error') {
+        savedBeforeUpdate = false;
+      }
+    });
+
+    if (engine && player.currentTrack) {
+      const restoredTrack = player.currentTrack;
+      const restoredPosMs = player.pendingResumePositionMs ?? player.positionMs;
       player.prepareRestoredTrack(restoredTrack, restoredPosMs).then(async () => {
         if (!isDeadOrStaleRestoredStreamUrl(restoredTrack.streamUrl)) {
           return;
@@ -151,6 +263,28 @@ export function useAudioController() {
           Boolean(initialSettings['dsp.spatialAudioEnabled']),
           initialSettings['dsp.spatialWidthGain']
         );
+      } catch {}
+      try {
+        const ae = initialSettings.audioEngine;
+        if (ae) {
+          engine.setAudioBackend?.(ae.backend);
+          engine.setExclusiveMode?.(Boolean(ae.exclusiveMode));
+          engine.setLoudnessConfig?.({
+            enabled: Boolean(ae.loudnessNormalization),
+            targetLufs: Number(ae.targetLufs ?? -14),
+            truePeakLimiter: Boolean(ae.truePeakLimiter ?? true),
+          });
+        }
+        const ml = initialSettings.mlAudio;
+        if (ml) {
+          engine.setVocalLevel?.(Number(ml.vocalLevel ?? 1.0), Number(ml.vocalLevel ?? 1.0) >= 1.98);
+          engine.setAutomixConfig?.({
+            enabled: Boolean(ml.automixEnabled ?? initialSettings['playback.automixEnabled']),
+            style: ml.automixStyle ?? 'auto',
+            preferredBars: ml.automixTransitionBars ?? 8,
+            maxRampBpmPerBar: 2.5,
+          });
+        }
       } catch {}
       const initialAutoEqEnabled = Boolean(initialSettings['dsp.autoEqEnabled']);
       const initialAutoEqProfile = initialSettings['dsp.autoEqSelectedProfile'];
@@ -255,11 +389,56 @@ export function useAudioController() {
           .loadAutoEqProfile(autoEqEnabled && profile ? profile : '')
           .catch(() => {});
       }
+
+      if (state.settings.audioEngine !== prevState?.settings?.audioEngine && state.settings.audioEngine) {
+        const ae = state.settings.audioEngine;
+        engine.setAudioBackend?.(ae.backend);
+        engine.setExclusiveMode?.(Boolean(ae.exclusiveMode));
+        engine.setLoudnessConfig?.({
+          enabled: Boolean(ae.loudnessNormalization),
+          targetLufs: Number(ae.targetLufs ?? -14),
+          truePeakLimiter: Boolean(ae.truePeakLimiter ?? true),
+        });
+      }
+
+      if (state.settings.mlAudio !== prevState?.settings?.mlAudio && state.settings.mlAudio) {
+        const ml = state.settings.mlAudio;
+        engine.setVocalLevel?.(Number(ml.vocalLevel ?? 1.0), Number(ml.vocalLevel ?? 1.0) >= 1.98);
+        engine.setAutomixConfig?.({
+          enabled: Boolean(ml.automixEnabled),
+          style: ml.automixStyle ?? 'auto',
+          preferredBars: ml.automixTransitionBars ?? 8,
+          maxRampBpmPerBar: 2.5,
+        });
+      }
+    });
+
+    const unsubNative =
+      engine?.subscribeNativeState?.((snap: any) => {
+        if (!snap) return;
+        const p = usePlayerStore.getState();
+        if (snap.automix) {
+          p.setAutoMixStatus(Boolean(snap.automix.crossfading), snap.automix.incomingTitle || null);
+        }
+        if (snap.durationMs > 0 && p.currentTrack) {
+          void useLyricsStore
+            .getState()
+            .refetchWithResolvedDuration?.(p.currentTrack, snap.durationMs / 1000);
+        }
+      }) ?? null;
+
+    const unsubQueueAbort = useQueueStore.subscribe((state, prev) => {
+      if (state.isShuffled !== prev?.isShuffled || state.currentSong?.videoId !== prev?.currentSong?.videoId) {
+        engine?.abortAutomix?.();
+      }
     });
 
     return () => {
       if (unsubEnded) unsubEnded();
       if (unsubDeviceChange) unsubDeviceChange();
+      if (unsubNative) unsubNative();
+      unsubQueueAbort();
+      unsubUpdate();
       engine?.stopDeviceMonitoring?.();
       unsubSettings();
     };
@@ -907,13 +1086,12 @@ export function useAudioController() {
       const engine = state.audioEngine;
       if (!engine) return;
 
+      const isNativeActive = engine.getActiveAudioBackend?.() === 'native_rust';
       const activeDeck = engine.activeDeckName === 'active' ? engine.deckA : engine.deckB;
       const el = activeDeck.audioElement;
-      const isRealMediaPlaying =
-        !!el &&
-        !el.paused &&
-        !el.ended &&
-        el.readyState >= 2;
+      const isRealMediaPlaying = isNativeActive
+        ? state.playbackState === 'PLAYING'
+        : !!el && !el.paused && !el.ended && el.readyState >= 2;
 
       if (isRealMediaPlaying) {
         const engineTimeSec = engine.getCurrentTime();
@@ -997,35 +1175,7 @@ export function useAudioController() {
           void useLibraryStore.getState().upsertListeningSession(pendingReplay);
         } catch {}
       }
-      const p = usePlayerStore.getState();
-      const q = useQueueStore.getState();
-      const enginePos = p.audioEngine ? p.audioEngine.getCurrentPositionMs() : p.positionMs;
-      const currentPos =
-        enginePos > 0 ? enginePos : (p.pendingResumePositionMs ?? p.positionMs);
-
-      saveSyncSession({
-        version: 1,
-        savedAt: Date.now(),
-        player: {
-          currentTrack: p.currentTrack,
-          positionMs: currentPos,
-          durationMs: p.durationMs,
-          volume: p.volume,
-          isMuted: p.isMuted,
-          preMuteVolume: p.preMuteVolume,
-          isShuffle: p.isShuffle,
-          repeatMode: p.repeatMode,
-          playbackState: 'PAUSED',
-        },
-        queue: {
-          tiers: q.tiers,
-          currentSong: q.currentSong,
-          currentTier: q.currentTier,
-          currentIndex: q.currentIndex,
-          history: q.history.slice(0, 50),
-          context: q.context,
-        },
-      });
+      saveSyncSession(buildSessionSnapshot());
     };
 
     window.addEventListener('beforeunload', handleUnload);

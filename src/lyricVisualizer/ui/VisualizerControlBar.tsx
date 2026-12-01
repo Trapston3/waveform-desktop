@@ -1,7 +1,9 @@
 // src/lyricVisualizer/ui/VisualizerControlBar.tsx
 // Hoverable control bar and expandable settings popover for LyricVisualizer:
 // 12 visual styles, 8 bundled fonts, typography scale (0.7x..1.8x),
-// per-song timing nudge (-2000..+2000ms, +/-50ms + Reset), OKLCH color match,
+// per-song timing nudge (-60000..+60000ms, fine +/-100ms, coarse +/-1s & +/-5s,
+// numeric seconds input, Reset, optional Auto-Align & Sync Line to Now),
+// script mode selector (Original | Romanized | English), OKLCH color match,
 // audio-reactive toggle, multi-monitor desktop overlay, fullscreen ambient mode,
 // and Starlight Harbor sandbox demo controls.
 
@@ -11,7 +13,9 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Crosshair,
   Eye,
+  Languages,
   Lock,
   Maximize2,
   Monitor,
@@ -25,12 +29,16 @@ import {
   Sparkles,
   Type,
   Unlock,
+  Wand2,
 } from 'lucide-react';
 import {
   BUNDLED_FONTS,
   type BundledFontId,
   getBundledFontCssFamily,
   getStyleDefinition,
+  type LyricsScriptMode,
+  MAX_OFFSET_MS,
+  MIN_OFFSET_MS,
   resolveStyleVariationId,
   VISUAL_STYLE_DEFINITIONS,
   type VisualStyleId,
@@ -45,7 +53,6 @@ import {
   MIN_FONT_SIZE_SCALE,
   MIN_OVERLAY_OPACITY,
   MIN_VIGNETTE_STRENGTH,
-  OFFSET_STEP_MS,
   useLyricVisualizerStore,
 } from '../state/lyricVisualizerStore';
 import { getSharedWaveFormPlaybackBridge } from '../bridge/waveFormPlaybackBridge';
@@ -54,6 +61,32 @@ export interface VisualizerControlBarProps {
   className?: string;
   compact?: boolean;
   onSwitchToClassic?: () => void;
+  onAutoAlign?: () => void;
+  onSyncCurrentLine?: () => void;
+  isAutoAligning?: boolean;
+  scriptMode?: LyricsScriptMode;
+  onScriptModeChange?: (mode: LyricsScriptMode) => void;
+}
+
+const SCRIPT_MODE_CHOICES: readonly { readonly id: 'original' | 'romanized' | 'english'; readonly label: string }[] = [
+  { id: 'original', label: 'Original' },
+  { id: 'romanized', label: 'Romanized' },
+  { id: 'english', label: 'English' },
+] as const;
+
+function formatOffsetDisplay(ms: number): string {
+  const safe = Number.isFinite(ms) ? Math.round(ms) : 0;
+  const sign = safe > 0 ? '+' : '';
+  if (Math.abs(safe) >= 1000) {
+    return `${sign}${(safe / 1000).toFixed(1)}s`;
+  }
+  return `${sign}${safe}ms`;
+}
+
+function resolveActiveScriptChoice(mode?: LyricsScriptMode): 'original' | 'romanized' | 'english' {
+  if (mode === 'english' || mode === 'original_translation') return 'english';
+  if (mode === 'romanized' || mode === 'romanized_translation') return 'romanized';
+  return 'original';
 }
 
 const IDLE_LABELS: Record<number, string> = {
@@ -68,6 +101,11 @@ export const VisualizerControlBar: React.FC<VisualizerControlBarProps> = ({
   className = '',
   compact = false,
   onSwitchToClassic,
+  onAutoAlign,
+  onSyncCurrentLine,
+  isAutoAligning = false,
+  scriptMode: controlledScriptMode,
+  onScriptModeChange,
 }) => {
   const [expandedPanel, setExpandedPanel] = useState<'none' | 'typography' | 'overlay' | 'ambient'>('none');
   const [sandboxPlaying, setSandboxPlaying] = useState(true);
@@ -75,6 +113,8 @@ export const VisualizerControlBar: React.FC<VisualizerControlBarProps> = ({
   const config = useLyricVisualizerStore((s) => s.config);
   const currentSongOffsetMs = useLyricVisualizerStore((s) => s.currentSongOffsetMs);
   const availableMonitors = useLyricVisualizerStore((s) => s.availableMonitors);
+
+  const [secondsDraft, setSecondsDraft] = useState(() => (currentSongOffsetMs / 1000).toFixed(1));
 
   const setStyleId = useLyricVisualizerStore((s) => s.setStyleId);
   const setStyleVariation = useLyricVisualizerStore((s) => s.setStyleVariation);
@@ -87,6 +127,7 @@ export const VisualizerControlBar: React.FC<VisualizerControlBarProps> = ({
   const setBackgroundOpacity = useLyricVisualizerStore((s) => s.setBackgroundOpacity);
   const setVignetteStrength = useLyricVisualizerStore((s) => s.setVignetteStrength);
   const setTextAlign = useLyricVisualizerStore((s) => s.setTextAlign);
+  const setScriptMode = useLyricVisualizerStore((s) => s.setScriptMode);
 
   const nudgeSongOffsetMs = useLyricVisualizerStore((s) => s.nudgeSongOffsetMs);
   const setSongOffsetMs = useLyricVisualizerStore((s) => s.setSongOffsetMs);
@@ -109,6 +150,10 @@ export const VisualizerControlBar: React.FC<VisualizerControlBarProps> = ({
   }, [refreshMonitors]);
 
   useEffect(() => {
+    setSecondsDraft((currentSongOffsetMs / 1000).toFixed(1));
+  }, [currentSongOffsetMs]);
+
+  useEffect(() => {
     const bridge = getSharedWaveFormPlaybackBridge();
     setSandboxPlaying(bridge.currentSnapshot.isPlaying);
     const unsub = bridge.onPlaybackStateChanged((playing) => {
@@ -121,10 +166,31 @@ export const VisualizerControlBar: React.FC<VisualizerControlBarProps> = ({
     setExpandedPanel((prev) => (prev === panel ? 'none' : panel));
   };
 
-  const formattedOffset =
-    currentSongOffsetMs > 0
-      ? `+${currentSongOffsetMs}ms`
-      : `${currentSongOffsetMs}ms`;
+  const handleSelectScriptMode = (nextMode: 'original' | 'romanized' | 'english') => {
+    if (onScriptModeChange) {
+      onScriptModeChange(nextMode);
+      return;
+    }
+    setScriptMode(nextMode);
+    if (nextMode === 'english' && useLyricVisualizerStore.getState().config.scriptMode !== 'english') {
+      setScriptMode('original_translation');
+    }
+  };
+
+  const commitSecondsInput = (raw: string) => {
+    const parsed = parseFloat(raw);
+    if (!Number.isFinite(parsed)) {
+      setSecondsDraft((currentSongOffsetMs / 1000).toFixed(1));
+      return;
+    }
+    const clampedSec = Math.max(MIN_OFFSET_MS / 1000, Math.min(MAX_OFFSET_MS / 1000, parsed));
+    const nextMs = Math.round(clampedSec * 1000);
+    setSongOffsetMs(nextMs);
+    setSecondsDraft((nextMs / 1000).toFixed(1));
+  };
+
+  const activeScriptChoice = resolveActiveScriptChoice(controlledScriptMode ?? config.scriptMode);
+  const formattedOffset = formatOffsetDisplay(currentSongOffsetMs);
 
   const activeStyleDef = getStyleDefinition(config.styleId);
   const activeVariationId = resolveStyleVariationId(config.styleId, config.variationByStyle);
@@ -277,43 +343,133 @@ export const VisualizerControlBar: React.FC<VisualizerControlBarProps> = ({
                 </div>
               </div>
 
-              {/* Per-Song Timing Offset Nudge (-2000..+2000ms) */}
-              <div className="flex flex-col gap-1.5 pt-1 border-t border-white/10">
-                <div className="flex items-center justify-between">
+              {/* Lyrics Script Mode Selector (Original | Romanized | English) */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-white/10">
+                <span className="text-[11px] text-white/65 flex items-center gap-1">
+                  <Languages size={12} />
+                  <span>Lyrics Script & Translation</span>
+                </span>
+                <div className="flex items-center gap-1" role="group" aria-label="Lyrics Script Mode">
+                  {SCRIPT_MODE_CHOICES.map((choice) => {
+                    const active = activeScriptChoice === choice.id;
+                    return (
+                      <button
+                        key={choice.id}
+                        type="button"
+                        onClick={() => handleSelectScriptMode(choice.id)}
+                        className={`px-2.5 py-1 rounded-lg border text-[11px] cursor-pointer transition-colors ${
+                          active
+                            ? 'bg-cyan-500/25 border-cyan-400/60 text-white font-semibold'
+                            : 'bg-white/5 border-white/10 text-white/65 hover:text-white'
+                        }`}
+                      >
+                        {choice.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Per-Song Timing Offset Nudge (-60000..+60000ms) */}
+              <div className="flex flex-col gap-2 pt-1 border-t border-white/10">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-[11px] text-white/65 flex items-center gap-1">
                     <Clock size={12} />
-                    <span>Per-Song Timing Offset (-2000ms to +2000ms)</span>
+                    <span>Per-Song Timing Offset (-60.0s to +60.0s)</span>
                   </span>
-                  <span className="font-mono text-[11px] font-bold text-cyan-300">
-                    {formattedOffset}
-                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      aria-label="Per-Song Timing Offset Seconds"
+                      type="number"
+                      min={-60}
+                      max={60}
+                      step={0.1}
+                      value={secondsDraft}
+                      onChange={(e) => {
+                        setSecondsDraft(e.target.value);
+                        const parsed = parseFloat(e.target.value);
+                        if (Number.isFinite(parsed)) {
+                          const clampedMs = Math.max(
+                            MIN_OFFSET_MS,
+                            Math.min(MAX_OFFSET_MS, Math.round(parsed * 1000))
+                          );
+                          setSongOffsetMs(clampedMs);
+                        }
+                      }}
+                      onBlur={() => commitSecondsInput(secondsDraft)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          commitSecondsInput(secondsDraft);
+                        }
+                      }}
+                      className="w-16 px-1.5 py-0.5 rounded-md bg-white/10 border border-white/15 font-mono text-[11px] text-right text-cyan-200 focus:outline-none focus:border-cyan-400/60"
+                    />
+                    <span className="font-mono text-[11px] text-white/60">s</span>
+                    <span className="font-mono text-[11px] font-bold text-cyan-300">
+                      ({formattedOffset})
+                    </span>
+                  </div>
                 </div>
                 <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => nudgeSongOffsetMs(-OFFSET_STEP_MS)}
-                    className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 border border-white/10 font-mono text-[11px] cursor-pointer transition-colors"
-                    title="Nudge lyrics 50ms earlier"
-                  >
-                    -50ms
-                  </button>
                   <input
                     aria-label="Per-Song Timing Offset"
                     type="range"
-                    min={-2000}
-                    max={2000}
-                    step={OFFSET_STEP_MS}
-                    value={currentSongOffsetMs}
+                    min={-60000}
+                    max={60000}
+                    step={100}
+                    value={Math.max(-60000, Math.min(60000, currentSongOffsetMs))}
                     onChange={(e) => setSongOffsetMs(parseInt(e.target.value, 10))}
                     className="flex-1 h-1.5 accent-cyan-400 bg-white/20 rounded-lg cursor-pointer"
                   />
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() => nudgeSongOffsetMs(OFFSET_STEP_MS)}
-                    className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 border border-white/10 font-mono text-[11px] cursor-pointer transition-colors"
-                    title="Nudge lyrics 50ms later"
+                    onClick={() => nudgeSongOffsetMs(-5000)}
+                    className="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 border border-white/10 font-mono text-[11px] cursor-pointer transition-colors"
+                    title="Nudge lyrics 5s earlier"
                   >
-                    +50ms
+                    -5s
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => nudgeSongOffsetMs(-1000)}
+                    className="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 border border-white/10 font-mono text-[11px] cursor-pointer transition-colors"
+                    title="Nudge lyrics 1s earlier"
+                  >
+                    -1s
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => nudgeSongOffsetMs(-100)}
+                    className="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 border border-white/10 font-mono text-[11px] cursor-pointer transition-colors"
+                    title="Nudge lyrics 100ms earlier"
+                  >
+                    -100ms
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => nudgeSongOffsetMs(100)}
+                    className="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 border border-white/10 font-mono text-[11px] cursor-pointer transition-colors"
+                    title="Nudge lyrics 100ms later"
+                  >
+                    +100ms
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => nudgeSongOffsetMs(1000)}
+                    className="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 border border-white/10 font-mono text-[11px] cursor-pointer transition-colors"
+                    title="Nudge lyrics 1s later"
+                  >
+                    +1s
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => nudgeSongOffsetMs(5000)}
+                    className="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 border border-white/10 font-mono text-[11px] cursor-pointer transition-colors"
+                    title="Nudge lyrics 5s later"
+                  >
+                    +5s
                   </button>
                   <button
                     type="button"
@@ -324,6 +480,29 @@ export const VisualizerControlBar: React.FC<VisualizerControlBarProps> = ({
                     <RotateCcw size={11} />
                     <span>Reset</span>
                   </button>
+                  {onAutoAlign && (
+                    <button
+                      type="button"
+                      disabled={isAutoAligning}
+                      onClick={onAutoAlign}
+                      className="px-2.5 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/40 text-cyan-200 text-[11px] font-medium flex items-center gap-1 cursor-pointer disabled:opacity-50 transition-colors"
+                      title="Auto-align lyrics to detected vocal onset"
+                    >
+                      <Wand2 size={11} />
+                      <span>{isAutoAligning ? 'Aligning...' : 'Auto-Align to Vocals'}</span>
+                    </button>
+                  )}
+                  {onSyncCurrentLine && (
+                    <button
+                      type="button"
+                      onClick={onSyncCurrentLine}
+                      className="px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-emerald-200 text-[11px] font-medium flex items-center gap-1 cursor-pointer transition-colors"
+                      title="Anchor current lyric line to playback position"
+                    >
+                      <Crosshair size={11} />
+                      <span>Sync Current Line to Now</span>
+                    </button>
+                  )}
                 </div>
               </div>
 

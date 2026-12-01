@@ -388,4 +388,27 @@ export class TransitionProcessor {
 
     return { input, output, setEcho, parkEcho };
   }
+
+  public static clampTempoRampBpmPerBar(
+    outgoingBpm: number,
+    incomingBpm: number,
+    bars = 8,
+    maxBpmPerBar = 2.5
+  ): number {
+    if (!Number.isFinite(outgoingBpm) || outgoingBpm <= 30) return incomingBpm || 120;
+    if (!Number.isFinite(incomingBpm) || incomingBpm <= 30) return outgoingBpm;
+    const maxDelta = Math.max(0.5, maxBpmPerBar) * Math.max(1, bars);
+    const delta = incomingBpm - outgoingBpm;
+    return Math.abs(delta) > maxDelta
+      ? outgoingBpm + Math.sign(delta) * maxDelta
+      : incomingBpm;
+  }
+
+  public abort(): void {
+    // Clean abort hook for Dual-Deck / Automix symmetry
+  }
+
+  public getTelemetry(): Record<string, unknown> {
+    return { active: false, state: 'idle' };
+  }
 }

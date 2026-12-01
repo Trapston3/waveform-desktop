@@ -213,7 +213,8 @@ describe('Sidebar Play, Playlist CRUD & Object-Specific Context Menus', () => {
     const npSrc = fs.readFileSync('src/ui/player/NowPlayingScreen.tsx', 'utf8');
     assert.ok(npSrc.includes('data-testid="now-playing-studio-tools-toggle"'));
     assert.ok(npSrc.includes('data-testid="studio-tools-popover"'));
-    assert.ok(npSrc.includes('Karaoke Vocal Removal'));
+    assert.ok(npSrc.includes('Vocal Level Fader'));
+    assert.ok(npSrc.includes('Acapella Solo'));
     assert.ok(npSrc.includes('Auto-Mix Transitions'));
 
     const sidebarSrc = fs.readFileSync('src/ui/layout/LeftSidebar.tsx', 'utf8');

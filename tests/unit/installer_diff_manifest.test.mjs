@@ -152,9 +152,16 @@ describe('Windows NSIS Install Manifest & Diff Engine', () => {
 
     const nshSrc = fs.readFileSync(path.resolve('build/installer.nsh'), 'utf8');
     assert.ok(nshSrc.includes('CompareSemVer'), 'installer.nsh must define CompareSemVer');
+    assert.ok(nshSrc.includes('loopPreA') && nshSrc.includes('loopPreB'), 'installer.nsh CompareSemVer must parse SemVer 2.0.0 pre-release identifiers');
     assert.ok(nshSrc.includes('Already Up to Date'), 'installer.nsh must handle Already Up to Date UI');
     assert.ok(nshSrc.includes('Repair / Verify installation'), 'installer.nsh must offer Repair / Verify installation');
     assert.ok(nshSrc.includes('Newer Version Already Installed'), 'installer.nsh must handle downgrade protection');
     assert.ok(nshSrc.includes('api.github.com/repos/Trapston3/waveform-desktop/releases/latest'), 'installer.nsh must include non-blocking GitHub latest release check');
+
+    const checksumSrc = fs.readFileSync(path.resolve('scripts/generate-checksums.mjs'), 'utf8');
+    assert.ok(
+      checksumSrc.includes("isPrerelease") && checksumSrc.includes("Skipping Scoop manifest update"),
+      'generate-checksums.mjs must skip Scoop manifest updates on pre-release builds by default'
+    );
   });
 });

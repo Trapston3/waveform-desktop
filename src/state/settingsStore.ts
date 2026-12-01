@@ -3,8 +3,23 @@
 
 import { create, useStore } from 'zustand';
 import { createStore } from 'zustand/vanilla';
-import type { AppSettings, DeviceAutoEqProfileBinding } from '../models/Settings';
-import { defaultAppSettings, mergeSettings } from '../models/Settings';
+import type {
+  AppSettings,
+  AudioEngineBackend,
+  AudioEngineSettings,
+  DeviceAutoEqProfileBinding,
+  MlAudioSettings,
+  MlAutomixStyle,
+  MlAutomixTransitionBars,
+} from '../models/Settings';
+import {
+  DEFAULT_AUDIO_ENGINE_SETTINGS,
+  DEFAULT_ML_AUDIO_SETTINGS,
+  DEFAULT_UPDATES_SETTINGS,
+  defaultAppSettings,
+  isEffectiveBetaUpdatesEnabled,
+  mergeSettings,
+} from '../models/Settings';
 import { StorageService } from '../services/StorageService';
 import { applyThemeSettings } from '../ui/theme/Theme';
 import { getPlatformBridge, hasPlatformBridge } from '../platform/index';
@@ -24,6 +39,14 @@ export interface SettingsActions {
   resetToDefaults: () => Promise<void>;
   rememberDeviceAutoEq: (deviceKey: string, binding: DeviceAutoEqProfileBinding) => Promise<void>;
   forgetDeviceAutoEq: (deviceKey: string) => Promise<void>;
+  setAudioEngineSettings: (patch: Partial<AudioEngineSettings>) => Promise<void>;
+  setAudioEngineBackend: (backend: AudioEngineBackend) => Promise<void>;
+  setIncludeBetaUpdates: (enabled: boolean) => Promise<void>;
+  setMlAudioSettings: (patch: Partial<MlAudioSettings>) => Promise<void>;
+  setVocalLevel: (level: number) => Promise<void>;
+  setMlAutomixEnabled: (enabled: boolean) => Promise<void>;
+  setMlAutomixTransitionBars: (bars: MlAutomixTransitionBars) => Promise<void>;
+  setMlAutomixStyle: (style: MlAutomixStyle) => Promise<void>;
 }
 
 export type SettingsStore = SettingsState & SettingsActions;
@@ -194,8 +217,20 @@ function pushSettingsToVisualizer(
   }
 }
 
+function cloneDefaultSettings(): AppSettings {
+  return {
+    ...defaultAppSettings,
+    audioEngine: { ...DEFAULT_AUDIO_ENGINE_SETTINGS },
+    updates: { ...DEFAULT_UPDATES_SETTINGS },
+    mlAudio: { ...DEFAULT_ML_AUDIO_SETTINGS },
+    'dsp.deviceAutoEqProfiles': {},
+    deviceAutoEqProfiles: {},
+    'hotkeys.bindings': { ...defaultAppSettings['hotkeys.bindings'] },
+  };
+}
+
 export const useSettingsStore = create<SettingsStore>((set, get) => ({
-  settings: { ...defaultAppSettings },
+  settings: cloneDefaultSettings(),
   isLoaded: false,
   isLoading: false,
   storageService: null,
@@ -294,7 +329,7 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
 
   resetToDefaults: async () => {
     const { storageService } = get();
-    const defaults = { ...defaultAppSettings };
+    const defaults = cloneDefaultSettings();
     set({ settings: defaults });
     applyThemeSettings(defaults);
     pushDiscordRpcConfig(defaults);
@@ -349,6 +384,67 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
       deviceAutoEqProfiles: nextMap,
     });
   },
+
+  setAudioEngineSettings: async (patch: Partial<AudioEngineSettings>) => {
+    const prev = get().settings.audioEngine ?? DEFAULT_AUDIO_ENGINE_SETTINGS;
+    const next: AudioEngineSettings = {
+      ...DEFAULT_AUDIO_ENGINE_SETTINGS,
+      ...prev,
+      ...patch,
+    };
+    await get().updateSettings({
+      audioEngine: next,
+      'audioEngine.backend': next.backend,
+      'audioEngine.exclusiveMode': next.exclusiveMode,
+      'audioEngine.targetLufs': next.targetLufs,
+      'audioEngine.loudnessNormalization': next.loudnessNormalization,
+      'audioEngine.truePeakLimiter': next.truePeakLimiter,
+    });
+  },
+
+  setAudioEngineBackend: async (backend: AudioEngineBackend) => {
+    await get().setAudioEngineSettings({ backend });
+  },
+
+  setIncludeBetaUpdates: async (enabled: boolean) => {
+    const flag = Boolean(enabled);
+    await get().updateSettings({
+      'updates.includeBetaUpdates': flag,
+      updates: { includeBetaUpdates: flag },
+    });
+  },
+
+  setMlAudioSettings: async (patch: Partial<MlAudioSettings>) => {
+    const prev = get().settings.mlAudio ?? DEFAULT_ML_AUDIO_SETTINGS;
+    const next: MlAudioSettings = {
+      ...DEFAULT_ML_AUDIO_SETTINGS,
+      ...prev,
+      ...patch,
+    };
+    await get().updateSettings({
+      mlAudio: next,
+      'mlAudio.vocalLevel': next.vocalLevel,
+      'mlAudio.automixEnabled': next.automixEnabled,
+      'mlAudio.automixTransitionBars': next.automixTransitionBars,
+      'mlAudio.automixStyle': next.automixStyle,
+    });
+  },
+
+  setVocalLevel: async (level: number) => {
+    await get().setMlAudioSettings({ vocalLevel: level });
+  },
+
+  setMlAutomixEnabled: async (enabled: boolean) => {
+    await get().setMlAudioSettings({ automixEnabled: Boolean(enabled) });
+  },
+
+  setMlAutomixTransitionBars: async (bars: MlAutomixTransitionBars) => {
+    await get().setMlAudioSettings({ automixTransitionBars: bars });
+  },
+
+  setMlAutomixStyle: async (style: MlAutomixStyle) => {
+    await get().setMlAudioSettings({ automixStyle: style });
+  },
 }));
 
 // Eagerly resolve visualizer store after module evaluation completes (avoids circular static import)
@@ -381,6 +477,8 @@ export interface AppUpdateState {
   publishedAt: string | null;
   assetName: string | null;
   assetSize: number | null;
+  isPrerelease?: boolean;
+  includeBetaUpdates?: boolean;
   updateStrategy?: 'direct_patch' | 'full_installer';
   deltaChangedCount?: number | null;
   deltaRemovedCount?: number | null;
@@ -396,7 +494,7 @@ export interface UpdateStore {
   state: AppUpdateState;
   isModalOpen: boolean;
   initUpdater: () => Promise<void>;
-  checkForUpdates: () => Promise<void>;
+  checkForUpdates: (options?: { includeBetaUpdates?: boolean }) => Promise<void>;
   downloadAndInstall: () => Promise<void>;
   dismissForSession: () => Promise<void>;
   dismissUpdatedToast: () => void;
@@ -407,7 +505,7 @@ export interface UpdateStore {
 
 const DEFAULT_UPDATE_STATE: AppUpdateState = {
   status: 'idle',
-  currentVersion: '1.3.4',
+  currentVersion: '1.4.0-beta.1',
   latestVersion: null,
   releaseName: null,
   releaseNotes: null,
@@ -415,6 +513,8 @@ const DEFAULT_UPDATE_STATE: AppUpdateState = {
   publishedAt: null,
   assetName: null,
   assetSize: null,
+  isPrerelease: false,
+  includeBetaUpdates: false,
   updateStrategy: 'full_installer',
   deltaChangedCount: null,
   deltaRemovedCount: null,
@@ -433,19 +533,28 @@ function getElectronApi(): any {
 let updaterInitialized = false;
 let updaterUnsubscribe: (() => void) | null = null;
 let autoOpenedThisSession = false;
+let updatedToastDismissedThisSession = false;
 
 const updateStoreApi = createStore<UpdateStore>((set, get) => {
   const applyIncomingState = (next: AppUpdateState | null | undefined) => {
     if (!next || typeof next !== 'object') return;
+    const mergedState: AppUpdateState = updatedToastDismissedThisSession
+      ? {
+          ...DEFAULT_UPDATE_STATE,
+          ...next,
+          updatedFromVersion: null,
+          updateFailed: false,
+        }
+      : { ...DEFAULT_UPDATE_STATE, ...next };
     const shouldAutoOpen =
-      next.status === 'available' &&
-      !next.dismissedThisSession &&
+      mergedState.status === 'available' &&
+      !mergedState.dismissedThisSession &&
       !autoOpenedThisSession;
     if (shouldAutoOpen) {
       autoOpenedThisSession = true;
     }
     set((prev) => ({
-      state: { ...DEFAULT_UPDATE_STATE, ...next },
+      state: mergedState,
       isModalOpen: shouldAutoOpen ? true : prev.isModalOpen,
     }));
   };
@@ -477,14 +586,29 @@ const updateStoreApi = createStore<UpdateStore>((set, get) => {
       }
     },
 
-    checkForUpdates: async () => {
+    checkForUpdates: async (options?: { includeBetaUpdates?: boolean }) => {
       const api = getElectronApi();
       if (typeof api?.updaterCheck !== 'function') return;
+      const settingsBeta = Boolean(
+        useSettingsStore.getState().settings['updates.includeBetaUpdates']
+      );
+      const effectiveBeta =
+        typeof options?.includeBetaUpdates === 'boolean'
+          ? options.includeBetaUpdates
+          : isEffectiveBetaUpdatesEnabled(settingsBeta, get().state.currentVersion);
       set((prev) => ({
-        state: { ...prev.state, status: 'checking', error: null },
+        state: {
+          ...prev.state,
+          status: 'checking',
+          includeBetaUpdates: effectiveBeta,
+          error: null,
+        },
       }));
       try {
-        const next = await api.updaterCheck();
+        const updaterCheck = api.updaterCheck as (opts?: {
+          includeBetaUpdates?: boolean;
+        }) => Promise<AppUpdateState>;
+        const next = await updaterCheck({ includeBetaUpdates: effectiveBeta });
         applyIncomingState(next);
       } catch (err: any) {
         set((prev) => ({
@@ -524,7 +648,7 @@ const updateStoreApi = createStore<UpdateStore>((set, get) => {
         try {
           const next = await api.updaterDismissForSession();
           if (next && typeof next === 'object') {
-            set({ state: { ...DEFAULT_UPDATE_STATE, ...next } });
+            applyIncomingState(next);
           }
         } catch {
           // Keep in-memory dismissal even if IPC fails
@@ -532,10 +656,22 @@ const updateStoreApi = createStore<UpdateStore>((set, get) => {
       }
     },
 
-    dismissUpdatedToast: () =>
+    dismissUpdatedToast: () => {
+      updatedToastDismissedThisSession = true;
       set((prev) => ({
         state: { ...prev.state, updatedFromVersion: null, updateFailed: false },
-      })),
+      }));
+      if (hasPlatformBridge()) {
+        const platformBridge = getPlatformBridge();
+        Promise.resolve(
+          (
+            platformBridge as unknown as {
+              updaterAcknowledgeUpdateToast?: () => Promise<unknown>;
+            }
+          ).updaterAcknowledgeUpdateToast?.()
+        ).catch(() => {});
+      }
+    },
 
     openModal: () => set({ isModalOpen: true }),
 
@@ -582,6 +718,7 @@ export function _resetUpdateStoreForTests(): void {
   updaterUnsubscribe = null;
   updaterInitialized = false;
   autoOpenedThisSession = false;
+  updatedToastDismissedThisSession = false;
   useUpdateStore.setState({
     state: { ...DEFAULT_UPDATE_STATE },
     isModalOpen: false,

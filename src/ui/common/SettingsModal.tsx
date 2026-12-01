@@ -56,7 +56,8 @@ import {
   type AccountProvider,
 } from '../../services/AccountAuthService';
 import type { DiscordDisplayFormat } from '../../services/DiscordRpcService';
-import type { AppSettings } from '../../models/Settings';
+import type { AppSettings, AudioEngineBackend } from '../../models/Settings';
+import { DEFAULT_AUDIO_ENGINE_SETTINGS, isEffectiveBetaUpdatesEnabled } from '../../models/Settings';
 
 export interface SettingsModalProps {
   isOpen: boolean;
@@ -113,8 +114,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
   } | null>(null);
   const [recordingHotkeyAction, setRecordingHotkeyAction] = useState<string | null>(null);
 
-  const { settings, updateSettings, resetToDefaults, rememberDeviceAutoEq, forgetDeviceAutoEq } =
-    useSettingsStore();
+  const {
+    settings,
+    updateSettings,
+    resetToDefaults,
+    rememberDeviceAutoEq,
+    forgetDeviceAutoEq,
+    setAudioEngineSettings,
+    setIncludeBetaUpdates,
+  } = useSettingsStore();
   const [audioOutputDevices, setAudioOutputDevices] = useState<
     Array<{ deviceId: string; label: string }>
   >([]);
@@ -626,7 +634,130 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
       ),
     },
 
-    // Playback
+    // Audio Engine & Playback
+    {
+      id: 'audioEngineBackend',
+      tab: 'playback',
+      title: 'Audio Engine Backend',
+      description: 'Pure-Rust Native (WASAPI/cpal + Symphonia) or Web Audio API fallback',
+      keywords: 'audio engine backend rust native wasapi cpal symphonia web audio fallback',
+      control: (
+        <select
+          aria-label="Audio Engine Backend"
+          value={
+            settings.audioEngine?.backend ??
+            settings['audioEngine.backend'] ??
+            DEFAULT_AUDIO_ENGINE_SETTINGS.backend
+          }
+          onChange={(e) => {
+            const backend = e.target.value as AudioEngineBackend;
+            void setAudioEngineSettings({ backend }).then(flashSaved);
+          }}
+          className="px-3 py-1.5 rounded-lg bg-[var(--color-surface-variant)] border border-[var(--color-outline)] text-xs text-[var(--color-primary)]"
+        >
+          <option value="native_rust">Pure-Rust Native (Recommended)</option>
+          <option value="web_audio">Web Audio (Fallback)</option>
+        </select>
+      ),
+    },
+    {
+      id: 'audioEngineExclusiveMode',
+      tab: 'playback',
+      title: 'WASAPI Exclusive Mode',
+      description: 'Bit-perfect direct hardware output bypassing the Windows audio mixer (Pure-Rust Native)',
+      keywords: 'audio engine wasapi exclusive mode bit perfect direct hardware',
+      control: (
+        <input
+          type="checkbox"
+          aria-label="WASAPI Exclusive Mode"
+          checked={Boolean(
+            settings.audioEngine?.exclusiveMode ?? settings['audioEngine.exclusiveMode'] ?? false
+          )}
+          onChange={(e) => {
+            void setAudioEngineSettings({ exclusiveMode: e.target.checked }).then(flashSaved);
+          }}
+          className="w-4 h-4 accent-[var(--color-accent)] cursor-pointer"
+        />
+      ),
+    },
+    {
+      id: 'audioEngineLoudnessNormalization',
+      tab: 'playback',
+      title: 'EBU R128 Loudness Normalization',
+      description: 'Normalize integrated track loudness to your configured LUFS target',
+      keywords: 'audio engine ebu r128 loudness normalization lufs gain',
+      control: (
+        <input
+          type="checkbox"
+          aria-label="EBU R128 Loudness Normalization"
+          checked={
+            (settings.audioEngine?.loudnessNormalization ??
+              settings['audioEngine.loudnessNormalization'] ??
+              true) !== false
+          }
+          onChange={(e) => {
+            void setAudioEngineSettings({ loudnessNormalization: e.target.checked }).then(flashSaved);
+          }}
+          className="w-4 h-4 accent-[var(--color-accent)] cursor-pointer"
+        />
+      ),
+    },
+    {
+      id: 'audioEngineTargetLufs',
+      tab: 'playback',
+      title: 'EBU R128 Target LUFS',
+      description: `Integrated loudness reference (${
+        settings.audioEngine?.targetLufs ?? settings['audioEngine.targetLufs'] ?? -14
+      } LUFS · range -23 to -9 LUFS)`,
+      keywords: 'audio engine ebu r128 target lufs loudness slider -14 -23 -9',
+      control: (() => {
+        const targetLufs =
+          settings.audioEngine?.targetLufs ?? settings['audioEngine.targetLufs'] ?? -14;
+        return (
+          <div className="flex items-center gap-2.5">
+            <input
+              type="range"
+              aria-label="EBU R128 Target LUFS"
+              min={-23}
+              max={-9}
+              step={1}
+              value={targetLufs}
+              onChange={(e) => {
+                const parsed = parseInt(e.target.value, 10);
+                const next = Number.isFinite(parsed) ? Math.max(-23, Math.min(-9, parsed)) : -14;
+                void setAudioEngineSettings({ targetLufs: next }).then(flashSaved);
+              }}
+              className="w-28 accent-[var(--color-accent)] cursor-pointer"
+            />
+            <span className="w-16 text-right font-mono text-xs font-semibold">
+              {targetLufs} LUFS
+            </span>
+          </div>
+        );
+      })(),
+    },
+    {
+      id: 'audioEngineTruePeakLimiter',
+      tab: 'playback',
+      title: 'True-Peak Limiter (-0.3 dBTP)',
+      description: 'Brickwall inter-sample true-peak ceiling at -0.3 dBTP to prevent digital clipping',
+      keywords: 'audio engine true peak limiter -0.3 dbtp clipping headroom',
+      control: (
+        <input
+          type="checkbox"
+          aria-label="True-Peak Limiter (-0.3 dBTP)"
+          checked={
+            (settings.audioEngine?.truePeakLimiter ??
+              settings['audioEngine.truePeakLimiter'] ??
+              true) !== false
+          }
+          onChange={(e) => {
+            void setAudioEngineSettings({ truePeakLimiter: e.target.checked }).then(flashSaved);
+          }}
+          className="w-4 h-4 accent-[var(--color-accent)] cursor-pointer"
+        />
+      ),
+    },
     {
       id: 'crossfade',
       tab: 'playback',
@@ -1765,6 +1896,44 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
 
     // App Updates
     {
+      id: 'includeBetaUpdates',
+      tab: 'updates',
+      title: 'Include Beta Releases',
+      description: (() => {
+        const onPrereleaseBuild = isEffectiveBetaUpdatesEnabled(false, updateState.currentVersion);
+        return onPrereleaseBuild
+          ? `Automatically enabled while running pre-release v${updateState.currentVersion}`
+          : 'Opt in to pre-release beta builds from GitHub Releases';
+      })(),
+      keywords: 'update beta prerelease channel early access release',
+      control: (() => {
+        const onPrereleaseBuild = isEffectiveBetaUpdatesEnabled(false, updateState.currentVersion);
+        const isChecked = isEffectiveBetaUpdatesEnabled(
+          Boolean(settings['updates.includeBetaUpdates']),
+          updateState.currentVersion
+        );
+        return (
+          <div className="flex items-center gap-2">
+            {isChecked && (
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-amber-500/20 border border-amber-400/40 text-amber-300">
+                BETA
+              </span>
+            )}
+            <input
+              type="checkbox"
+              aria-label="Include Beta Releases"
+              checked={isChecked}
+              disabled={onPrereleaseBuild}
+              onChange={(e) => {
+                void setIncludeBetaUpdates(e.target.checked).then(flashSaved);
+              }}
+              className="w-4 h-4 accent-[var(--color-accent)] cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+            />
+          </div>
+        );
+      })(),
+    },
+    {
       id: 'appUpdates',
       tab: 'updates',
       title: 'WaveForm Desktop Updates',
@@ -1903,6 +2072,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
             ) : (
               visibleEntries.map((entry) => (
                 <div key={entry.id} className="space-y-2">
+                  {entry.id === 'audioEngineBackend' && !trimmedQuery && (
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--color-on-surface-variant)] pt-0.5">
+                      Audio Engine
+                    </div>
+                  )}
+                  {entry.id === 'crossfade' && !trimmedQuery && (
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--color-on-surface-variant)] pt-2">
+                      Playback &amp; Transitions
+                    </div>
+                  )}
                   <div className="flex items-center justify-between gap-4 p-3 rounded-xl bg-[var(--color-surface)] border border-[var(--color-outline)]">
                     <div className="min-w-0">
                       <div className="text-xs font-semibold flex items-center gap-2">
@@ -2331,22 +2510,32 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
                     <div className="p-4 rounded-xl bg-[var(--color-surface)] border border-[var(--color-outline)] space-y-3">
                       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                         <div className="space-y-0.5">
-                          <div className="font-semibold text-[var(--color-primary)]">
-                            {updateState.status === 'available'
-                              ? `Update Available: v${updateState.latestVersion}`
-                              : updateState.status === 'up-to-date'
-                                ? `You are up to date (v${updateState.currentVersion})`
-                                : updateState.status === 'checking'
-                                  ? 'Checking GitHub Releases...'
-                                  : updateState.status === 'downloading'
-                                    ? `Downloading v${updateState.latestVersion || ''}...`
-                                    : updateState.status === 'verifying'
-                                      ? 'Verifying SHA-256 signature...'
-                                      : updateState.status === 'installing'
-                                        ? 'Installing update and relaunching...'
-                                        : updateState.status === 'error'
-                                          ? 'Update check encountered an error'
-                                          : `Installed Version: v${updateState.currentVersion}`}
+                          <div className="font-semibold text-[var(--color-primary)] flex items-center gap-2">
+                            <span>
+                              {updateState.status === 'available'
+                                ? `Update Available: v${updateState.latestVersion}`
+                                : updateState.status === 'up-to-date'
+                                  ? `You are up to date (v${updateState.currentVersion})`
+                                  : updateState.status === 'checking'
+                                    ? 'Checking GitHub Releases...'
+                                    : updateState.status === 'downloading'
+                                      ? `Downloading v${updateState.latestVersion || ''}...`
+                                      : updateState.status === 'verifying'
+                                        ? 'Verifying SHA-256 signature...'
+                                        : updateState.status === 'installing'
+                                          ? 'Installing update and relaunching...'
+                                          : updateState.status === 'error'
+                                            ? 'Update check encountered an error'
+                                            : `Installed Version: v${updateState.currentVersion}`}
+                            </span>
+                            {updateState.status === 'available' &&
+                              (updateState.isPrerelease ||
+                                (typeof updateState.latestVersion === 'string' &&
+                                  updateState.latestVersion.split('+')[0].includes('-'))) && (
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-amber-500/20 border border-amber-400/40 text-amber-300">
+                                  BETA
+                                </span>
+                              )}
                           </div>
                           <div className="text-[11px] text-[var(--color-on-surface-variant)]">
                             {updateState.error

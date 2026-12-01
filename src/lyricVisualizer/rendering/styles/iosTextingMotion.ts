@@ -27,8 +27,13 @@ import {
   type ILyricVisualStyle,
   type StyleMeasurementSpec,
 } from '../styleInterface';
-import { drawAppleEmoji, preloadAppleEmojis } from '../iosEmojiRenderer';
-import { drawWordIcon, resolveWordIcon, type WordIconId } from '../wordIconDictionary';
+import { drawAppleEmoji, preloadAppleEmojis, preloadLineEmojis } from '../iosEmojiRenderer';
+import {
+  drawWordIcon,
+  resolveLineIconFromText,
+  resolveWordIcon,
+  type WordIconId,
+} from '../wordIconDictionary';
 import { Maps3DScene } from '../maps3dScene';
 import { parseColorToRgbInto } from '../webGlEffectLayer';
 import {
@@ -358,6 +363,7 @@ export class IosTextingMotionStyle implements ILyricVisualStyle {
     this.gapShiftPx = 0;
     this.gapSplitBubbleIdx = -1;
     preloadAppleEmojis(IOS18_TAPBACK_LIBRARY);
+    preloadLineEmojis(lyrics.lines);
 
     const trackSeed = hashStringSeed(trackId || lyrics.providerName || 'waveform-ios');
     const count = Math.min(lyrics.lines.length, layout.lines.length);
@@ -428,7 +434,11 @@ export class IosTextingMotionStyle implements ILyricVisualStyle {
       }
 
       sides[bIdx] = currentSide;
-      const detectedCard = detectLyricEmbedCard(line.text);
+      const detectedCard = detectLyricEmbedCard(
+        line.text,
+        line.translatedText,
+        line.romanizedText
+      );
       if (detectedCard?.kind === 'voiceMemo') {
         cards[bIdx] = null;
       } else if (detectedCard && bIdx > 0 && cards[bIdx - 1]?.kind === detectedCard.kind) {
@@ -485,7 +495,7 @@ export class IosTextingMotionStyle implements ILyricVisualStyle {
         const wText = measured.words[w].text;
         wordEffects[w] = detectMagicWordEffect(wText);
         wordEmojis[w] = resolveContextualEmoji(wText, trackSeed + bIdx * 31 + w * 17);
-        const iconHit = resolveWordIcon(wText, line.text);
+        const iconHit = resolveWordIcon(wText, line.text, line.translatedText);
         if (iconHit && iconCountInLine < 2) {
           wordIcons[w] = iconHit;
           if (lineIconId === 'music') lineIconId = iconHit;
@@ -495,8 +505,24 @@ export class IosTextingMotionStyle implements ILyricVisualStyle {
         }
       }
 
+      if (lineIconId === 'music') {
+        const fallbackIcon = resolveLineIconFromText(
+          line.text,
+          line.translatedText,
+          line.romanizedText
+        );
+        if (fallbackIcon) {
+          lineIconId = fallbackIcon;
+        }
+      }
+
       const semanticText = resolved.primaryText || line.text;
-      const lineEmoji = resolveContextualEmoji(semanticText, trackSeed + bIdx * 37);
+      const lineEmoji = resolveContextualEmoji(
+        semanticText,
+        trackSeed + bIdx * 37,
+        line.translatedText,
+        line.romanizedText
+      );
       let emojiWordIndex = -1;
       if (lineEmoji) {
         for (let w = 0; w < wordCount; w++) {
@@ -514,7 +540,14 @@ export class IosTextingMotionStyle implements ILyricVisualStyle {
           }
         }
       }
-      let tapback = chooseSmartTapback(line, bIdx, side, trackSeed);
+      let tapback = chooseSmartTapback(
+        line,
+        bIdx,
+        side,
+        trackSeed,
+        line.translatedText,
+        line.romanizedText
+      );
       const card = cards[bIdx];
 
       const modeSlot = (bIdx + (trackSeed % 3)) % 3;

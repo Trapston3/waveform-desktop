@@ -58,6 +58,8 @@ export interface AppUpdateState {
   publishedAt: string | null;
   assetName: string | null;
   assetSize: number | null;
+  isPrerelease?: boolean;
+  includeBetaUpdates?: boolean;
   updateStrategy?: 'direct_patch' | 'full_installer';
   deltaChangedCount?: number | null;
   deltaRemovedCount?: number | null;
@@ -81,7 +83,14 @@ export interface GitHubReleasePayload {
   body?: string | null;
   html_url?: string | null;
   published_at?: string | null;
+  draft?: boolean;
+  prerelease?: boolean;
   assets?: GitHubReleaseAsset[];
+}
+
+export interface CheckForUpdatesOptions {
+  manual?: boolean;
+  includeBetaUpdates?: boolean;
 }
 
 export interface ReleaseAssetRef {
@@ -113,6 +122,7 @@ export interface DeltaUpdatePlan {
 export interface AppUpdaterControllerOptions {
   fetchFn?: typeof fetch;
   currentVersion: string;
+  includeBetaUpdates?: boolean;
   updatedFromVersion?: string | null;
   updateFailed?: boolean;
   isPortable?: boolean;
@@ -228,6 +238,20 @@ function parseSemVer(raw: string): ParsedSemVer {
     patch: nums[2] ?? 0,
     prerelease: prePart ? prePart.split('.').filter(Boolean) : [],
   };
+}
+
+/**
+ * Returns true if the SemVer string contains a pre-release identifier (e.g. 1.4.0-beta.1).
+ * Ignores build metadata after "+".
+ */
+export function isPrereleaseVersion(raw: string): boolean {
+  const cleaned = String(raw ?? '')
+    .trim()
+    .replace(/^[vV]/, '')
+    .split('+')[0];
+  const dashIdx = cleaned.indexOf('-');
+  if (dashIdx < 0) return false;
+  return cleaned.slice(dashIdx + 1).trim().length > 0;
 }
 
 /**
@@ -1006,6 +1030,8 @@ export function createAppUpdaterController(options: AppUpdaterControllerOptions)
   const githubRepo = options.githubRepo ?? DEFAULT_GITHUB_REPO;
   const checkTimeoutMs = options.checkTimeoutMs ?? DEFAULT_CHECK_TIMEOUT_MS;
   const quitDelayMs = options.quitDelayMs ?? 300;
+  const currentIsPrerelease = isPrereleaseVersion(currentVersion);
+  let includeBetaUpdates = Boolean(options.includeBetaUpdates) || currentIsPrerelease;
 
   let installerUrl: string | null = null;
   let patchUrl: string | null = null;
@@ -1025,6 +1051,8 @@ export function createAppUpdaterController(options: AppUpdaterControllerOptions)
     publishedAt: null,
     assetName: null,
     assetSize: null,
+    isPrerelease: false,
+    includeBetaUpdates,
     updateStrategy: 'full_installer',
     deltaChangedCount: null,
     deltaRemovedCount: null,
@@ -1044,6 +1072,18 @@ export function createAppUpdaterController(options: AppUpdaterControllerOptions)
 
   const getState = (): AppUpdateState => ({ ...state });
 
+  const setIncludeBetaUpdates = (enabled: boolean): AppUpdateState => {
+    includeBetaUpdates = Boolean(enabled) || currentIsPrerelease;
+    return emitState({ includeBetaUpdates });
+  };
+
+  const acknowledgeUpdatedToast = (): AppUpdateState => {
+    return emitState({
+      updatedFromVersion: null,
+      updateFailed: false,
+    });
+  };
+
   const cancelScheduledCheck = (): void => {
     if (coldBootTimer) {
       clearTimeout(coldBootTimer);
@@ -1051,7 +1091,21 @@ export function createAppUpdaterController(options: AppUpdaterControllerOptions)
     }
   };
 
-  const checkForUpdates = async (manual = false): Promise<AppUpdateState> => {
+  const checkForUpdates = async (
+    manualOrOptions: boolean | CheckForUpdatesOptions = false,
+    extraOptions?: { includeBetaUpdates?: boolean }
+  ): Promise<AppUpdateState> => {
+    const manual =
+      typeof manualOrOptions === 'boolean' ? manualOrOptions : Boolean(manualOrOptions?.manual);
+    const requestedBeta =
+      typeof manualOrOptions === 'object' && manualOrOptions !== null
+        ? manualOrOptions.includeBetaUpdates
+        : extraOptions?.includeBetaUpdates;
+    if (typeof requestedBeta === 'boolean') {
+      includeBetaUpdates = requestedBeta || currentIsPrerelease;
+    }
+    const allowPrerelease = currentIsPrerelease || includeBetaUpdates;
+
     if (
       state.status === 'downloading' ||
       state.status === 'verifying' ||
@@ -1067,6 +1121,7 @@ export function createAppUpdaterController(options: AppUpdaterControllerOptions)
     const run = async (): Promise<AppUpdateState> => {
       emitState({
         status: 'checking',
+        includeBetaUpdates: allowPrerelease,
         error: null,
         progress: null,
       });
@@ -1075,7 +1130,7 @@ export function createAppUpdaterController(options: AppUpdaterControllerOptions)
       const timeout = setTimeout(() => controller.abort(), checkTimeoutMs);
 
       try {
-        const apiUrl = `https://api.github.com/repos/${githubRepo}/releases/latest`;
+        const apiUrl = `https://api.github.com/repos/${githubRepo}/releases?per_page=20`;
         const response = await fetchFn(apiUrl, {
           headers: {
             'User-Agent': `WaveForm-Desktop/${currentVersion}`,
@@ -1088,17 +1143,78 @@ export function createAppUpdaterController(options: AppUpdaterControllerOptions)
           throw new Error(`GitHub release check failed (${response.status} ${response.statusText || 'HTTP Error'})`.trim());
         }
 
-        const release = (await response.json()) as GitHubReleasePayload;
-        const rawTag = String(release.tag_name || release.name || '').trim();
-        const latestVersion = rawTag.replace(/^[vV]/, '');
-        if (!latestVersion) {
-          throw new Error('Latest GitHub release did not contain a valid version tag.');
+        const rawPayload = (await response.json()) as GitHubReleasePayload | GitHubReleasePayload[];
+        const releaseList: GitHubReleasePayload[] = Array.isArray(rawPayload)
+          ? rawPayload
+          : rawPayload && typeof rawPayload === 'object'
+            ? [rawPayload]
+            : [];
+
+        interface CandidateRelease {
+          release: GitHubReleasePayload;
+          version: string;
+          isPrerelease: boolean;
+          assets: SelectedReleaseAssets;
         }
 
-        const { installerAsset, checksumAsset, patchAsset, manifestAsset } =
-          selectReleaseAssets(release);
-        const isNewer = compareSemVer(latestVersion, currentVersion) > 0;
+        const eligibleWithAssets: CandidateRelease[] = [];
+        const eligibleWithoutAssets: CandidateRelease[] = [];
+
+        for (const item of releaseList) {
+          if (!item || typeof item !== 'object') continue;
+          if (item.draft === true) continue;
+          const rawTag = String(item.tag_name || item.name || '').trim();
+          const version = rawTag.replace(/^[vV]/, '');
+          if (!version) continue;
+
+          const releaseIsPrerelease = Boolean(item.prerelease) || isPrereleaseVersion(version);
+          if (releaseIsPrerelease && !allowPrerelease) continue;
+
+          const assets = selectReleaseAssets(item);
+          const candidate: CandidateRelease = {
+            release: item,
+            version,
+            isPrerelease: releaseIsPrerelease,
+            assets,
+          };
+          if (assets.installerAsset || assets.patchAsset) {
+            eligibleWithAssets.push(candidate);
+          } else {
+            eligibleWithoutAssets.push(candidate);
+          }
+        }
+
+        eligibleWithAssets.sort((a, b) => compareSemVer(b.version, a.version));
+        eligibleWithoutAssets.sort((a, b) => compareSemVer(b.version, a.version));
+
         const now = Date.now();
+        const best = eligibleWithAssets[0] ?? eligibleWithoutAssets[0] ?? null;
+
+        if (!best) {
+          if (!Array.isArray(rawPayload)) {
+            throw new Error('Latest GitHub release did not contain a valid version tag.');
+          }
+          installerUrl = null;
+          checksumUrl = null;
+          patchUrl = null;
+          remoteManifestMap = null;
+          plannedDelta = null;
+          return emitState({
+            status: 'up-to-date',
+            latestVersion: currentVersion,
+            isPrerelease: currentIsPrerelease,
+            includeBetaUpdates: allowPrerelease,
+            progress: null,
+            error: null,
+            lastCheckedAt: now,
+          });
+        }
+
+        const release = best.release;
+        const latestVersion = best.version;
+        const releaseIsPrerelease = best.isPrerelease;
+        const { installerAsset, checksumAsset, patchAsset, manifestAsset } = best.assets;
+        const isNewer = compareSemVer(latestVersion, currentVersion) > 0;
 
         if (isNewer && (installerAsset || patchAsset)) {
           installerUrl = installerAsset?.url ?? null;
@@ -1160,6 +1276,8 @@ export function createAppUpdaterController(options: AppUpdaterControllerOptions)
               publishedAt: release.published_at ?? null,
               assetName: chosenName,
               assetSize: chosenSize,
+              isPrerelease: releaseIsPrerelease,
+              includeBetaUpdates: allowPrerelease,
               updateStrategy: chosenStrategy,
               deltaChangedCount: changedCount,
               deltaRemovedCount: removedCount,
@@ -1176,6 +1294,7 @@ export function createAppUpdaterController(options: AppUpdaterControllerOptions)
           if (!manual) {
             return emitState({
               status: 'idle',
+              includeBetaUpdates: allowPrerelease,
               error: null,
               progress: null,
               lastCheckedAt: now,
@@ -1191,6 +1310,8 @@ export function createAppUpdaterController(options: AppUpdaterControllerOptions)
             publishedAt: release.published_at ?? null,
             assetName: null,
             assetSize: null,
+            isPrerelease: releaseIsPrerelease,
+            includeBetaUpdates: allowPrerelease,
             progress: null,
             error: `Release v${latestVersion} does not include a Windows installer asset yet.`,
             lastCheckedAt: now,
@@ -1209,6 +1330,8 @@ export function createAppUpdaterController(options: AppUpdaterControllerOptions)
           publishedAt: release.published_at ?? null,
           assetName: installerAsset?.name ?? null,
           assetSize: installerAsset?.size ?? null,
+          isPrerelease: releaseIsPrerelease,
+          includeBetaUpdates: allowPrerelease,
           progress: null,
           error: null,
           lastCheckedAt: now,
@@ -1516,11 +1639,15 @@ export function createAppUpdaterController(options: AppUpdaterControllerOptions)
     scheduleColdBootCheck,
     cancelScheduledCheck,
     dismissForSession,
+    acknowledgeUpdatedToast,
+    setIncludeBetaUpdates,
     downloadAndInstall,
     openReleasePage,
     dispose,
   };
 }
+
+export type AppUpdaterController = ReturnType<typeof createAppUpdaterController>;
 
 export interface InitAppUpdaterIpcDeps {
   ipcMain: {
@@ -1603,9 +1730,17 @@ export function initAppUpdaterIpc({
     ipcMain.handle(channel, handler);
   };
 
-  registerHandle('updater:check', () => controller.checkForUpdates(true));
+  registerHandle('updater:check', (_event?: unknown, checkOpts?: { includeBetaUpdates?: boolean }) =>
+    controller.checkForUpdates({
+      manual: true,
+      ...(typeof checkOpts?.includeBetaUpdates === 'boolean'
+        ? { includeBetaUpdates: checkOpts.includeBetaUpdates }
+        : {}),
+    })
+  );
   registerHandle('updater:downloadAndInstall', () => controller.downloadAndInstall());
   registerHandle('updater:dismissForSession', () => controller.dismissForSession());
+  registerHandle('updater:acknowledgeUpdateToast', () => controller.acknowledgeUpdatedToast());
   registerHandle('updater:getState', () => controller.getState());
   registerHandle('updater:openReleasePage', () => controller.openReleasePage());
 

@@ -470,12 +470,14 @@ describe('Wave 2 Ticket 4: LyricVisualizer Audio, Bridge, Store, OFL Fonts, Rout
     store.setIosKineticZoom(1.45);
     assert.strictEqual(useLyricVisualizerStore.getState().config.iosKineticZoom, 1.45);
 
-    // 6c. Per-song timing offset clamping [-2000, +2000], +/-50ms nudge, reset, and IPC persistence
+    // 6c. Per-song timing offset clamping [-60000, +60000], +/-50ms nudge, reset, and IPC persistence
     await store.setCurrentSongKey('song-alpha');
     store.setSongOffsetMs(5000);
-    assert.strictEqual(useLyricVisualizerStore.getState().currentSongOffsetMs, 2000);
-    store.setSongOffsetMs(-4500);
-    assert.strictEqual(useLyricVisualizerStore.getState().currentSongOffsetMs, -2000);
+    assert.strictEqual(useLyricVisualizerStore.getState().currentSongOffsetMs, 5000);
+    store.setSongOffsetMs(75000);
+    assert.strictEqual(useLyricVisualizerStore.getState().currentSongOffsetMs, 60000);
+    store.setSongOffsetMs(-75000);
+    assert.strictEqual(useLyricVisualizerStore.getState().currentSongOffsetMs, -60000);
     store.setSongOffsetMs(0);
     store.nudgeSongOffsetMs(50);
     assert.strictEqual(useLyricVisualizerStore.getState().currentSongOffsetMs, 50);
@@ -485,11 +487,13 @@ describe('Wave 2 Ticket 4: LyricVisualizer Audio, Bridge, Store, OFL Fonts, Rout
     assert.strictEqual(useLyricVisualizerStore.getState().currentSongOffsetMs, 0);
     assert.ok(ipcCalls.songOffsets.some((c) => c.key === 'song-alpha' && c.offset === 0));
 
-    // Separate Auto-Sync offset clamping [-15000, +15000]
+    // Separate Auto-Sync offset clamping [-60000, +60000]
     store.setAutoSyncOffsetMs(6200);
     assert.strictEqual(useLyricVisualizerStore.getState().currentAutoSyncOffsetMs, 6200);
-    store.setAutoSyncOffsetMs(25000);
-    assert.strictEqual(useLyricVisualizerStore.getState().currentAutoSyncOffsetMs, 15000);
+    store.setAutoSyncOffsetMs(75000);
+    assert.strictEqual(useLyricVisualizerStore.getState().currentAutoSyncOffsetMs, 60000);
+    store.setAutoSyncOffsetMs(-75000);
+    assert.strictEqual(useLyricVisualizerStore.getState().currentAutoSyncOffsetMs, -60000);
     store.resetAutoSyncOffsetMs();
     assert.strictEqual(useLyricVisualizerStore.getState().currentAutoSyncOffsetMs, 0);
 

@@ -99,36 +99,53 @@ async function runInElectron() {
 
     const controller = createAppUpdaterController({
       currentVersion: '1.3.4',
+      updatedFromVersion: '1.3.3',
       isPortable: false,
       tempDir: tmpRoot,
       updaterDataDir: updateDir,
       installDir,
       quitDelayMs: 5,
       fetchFn: async (url) => {
-        if (url.endsWith('/releases/latest')) {
+        if (url.includes('/releases')) {
           return new Response(
-            JSON.stringify({
-              tag_name: 'v1.3.5',
-              name: 'WaveForm v1.3.5',
-              body: '## Fixes\n- **Updater**: Electron `original-fs` ASAR fix',
-              assets: [
-                {
-                  name: 'WaveForm-AppPatch-1.3.5.zip',
-                  browser_download_url: 'https://example.com/WaveForm-AppPatch-1.3.5.zip',
-                  size: patchBytes.byteLength,
-                },
-                {
-                  name: 'install-manifest.tsv',
-                  browser_download_url: 'https://example.com/install-manifest.tsv',
-                  size: remoteTsv.length,
-                },
-                {
-                  name: 'SHA256SUMS.txt',
-                  browser_download_url: 'https://example.com/SHA256SUMS.txt',
-                  size: 120,
-                },
-              ],
-            }),
+            JSON.stringify([
+              {
+                tag_name: 'v1.4.0-beta.1',
+                name: 'WaveForm v1.4.0-beta.1',
+                prerelease: true,
+                body: 'Pre-release beta (filtered out unless beta opt-in enabled)',
+                assets: [
+                  {
+                    name: 'WaveForm-Setup-1.4.0-beta.1.exe',
+                    browser_download_url: 'https://example.com/WaveForm-Setup-1.4.0-beta.1.exe',
+                    size: 1000,
+                  },
+                ],
+              },
+              {
+                tag_name: 'v1.3.5',
+                name: 'WaveForm v1.3.5',
+                prerelease: false,
+                body: '## Fixes\n- **Updater**: Electron `original-fs` ASAR fix',
+                assets: [
+                  {
+                    name: 'WaveForm-AppPatch-1.3.5.zip',
+                    browser_download_url: 'https://example.com/WaveForm-AppPatch-1.3.5.zip',
+                    size: patchBytes.byteLength,
+                  },
+                  {
+                    name: 'install-manifest.tsv',
+                    browser_download_url: 'https://example.com/install-manifest.tsv',
+                    size: remoteTsv.length,
+                  },
+                  {
+                    name: 'SHA256SUMS.txt',
+                    browser_download_url: 'https://example.com/SHA256SUMS.txt',
+                    size: 120,
+                  },
+                ],
+              },
+            ]),
             { status: 200, headers: { 'content-type': 'application/json' } }
           );
         }
@@ -148,8 +165,15 @@ async function runInElectron() {
       quitFn: () => {},
     });
 
+    assert.equal(controller.getState().updatedFromVersion, '1.3.3');
+    const acked = controller.acknowledgeUpdatedToast();
+    assert.equal(acked.updatedFromVersion, null);
+
     const avail = await controller.checkForUpdates(true);
     assert.equal(avail.status, 'available');
+    assert.equal(avail.latestVersion, '1.3.5');
+    assert.equal(avail.isPrerelease, false);
+    assert.equal(avail.updatedFromVersion, null);
     assert.equal(avail.updateStrategy, 'direct_patch');
 
     const installed = await controller.downloadAndInstall();

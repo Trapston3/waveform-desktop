@@ -377,6 +377,7 @@ export type LyricsScriptMode =
   | 'auto'
   | 'original'
   | 'romanized'
+  | 'english'
   | 'romanized_translation'
   | 'original_translation';
 

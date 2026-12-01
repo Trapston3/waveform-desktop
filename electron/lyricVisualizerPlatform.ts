@@ -84,8 +84,8 @@ export function isBlockingNotificationState(state: number): boolean {
 
 export const POSITIVE_LYRICS_TTL_MS = 30 * 86400 * 1000; // 30 days
 export const NEGATIVE_LYRICS_TTL_MS = 24 * 3600 * 1000;  // 24 hours
-export const MIN_OFFSET_MS = -2000;
-export const MAX_OFFSET_MS = 2000;
+export const MIN_OFFSET_MS = -60000;
+export const MAX_OFFSET_MS = 60000;
 
 export function clampSongOffset(offsetMs: number): number {
   if (typeof offsetMs !== 'number' || Number.isNaN(offsetMs)) return 0;

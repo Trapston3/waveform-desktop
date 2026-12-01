@@ -12,7 +12,23 @@ import type { DeviceAutoEqProfileBinding } from '../models/Settings';
 import { DspChain, FACTORY_EQ_PRESETS, EQ_FREQUENCIES_HZ } from './DspChain';
 import { LiveVisualizer } from './LiveVisualizer';
 import { WaveformExtractor } from './WaveformExtractor';
+import { getPlatformBridge, hasPlatformBridge } from '../platform/index';
 import type { AudioFrameMetrics } from '../lyricVisualizer/core/models';
+
+export type AudioEngineBackend = 'native_rust' | 'web_audio';
+
+export interface NativeLoudnessSettings {
+  enabled: boolean;
+  targetLufs: number;
+  truePeakLimiter: boolean;
+}
+
+export interface NativeAutomixSettings {
+  enabled: boolean;
+  style: string;
+  preferredBars: number;
+  maxRampBpmPerBar?: number;
+}
 
 export type { AudioFrameMetrics };
 
@@ -1234,6 +1250,32 @@ export class AudioEngine {
   private isApplyingPendingResumeSeek = false;
   public onResumeResetToZeroCallback: (() => void) | null = null;
 
+  // Dual-Backend Pure-Rust Native Engine State
+  private requestedBackend: AudioEngineBackend = 'native_rust';
+  private activeBackend: AudioEngineBackend = 'web_audio';
+  private nativePollTimer: ReturnType<typeof setInterval> | null = null;
+  private nativePollInFlight = false;
+  private nativePositionMs = 0;
+  private nativeDurationMs = 0;
+  private nativeLastSnapshot: any = null;
+  private nativeSpectrum: number[] = [];
+  private nativeEndedEmittedForToken = -1;
+  private nativeExclusiveMode = false;
+  private nativeLoudnessCfg: NativeLoudnessSettings = {
+    enabled: true,
+    targetLufs: -14,
+    truePeakLimiter: true,
+  };
+  private nativeVocalLevel = 1.0;
+  private nativeAcapellaSolo = false;
+  private nativeAutomixCfg: NativeAutomixSettings = {
+    enabled: false,
+    style: 'auto',
+    preferredBars: 8,
+    maxRampBpmPerBar: 2.5,
+  };
+  private nativeStateSubscribers = new Set<(snapshot: any) => void>();
+
   constructor(customCtx?: AudioContext | null) {
     this.dspChain = new DspChain();
     this.visualizer = new LiveVisualizer();
@@ -1613,6 +1655,136 @@ export class AudioEngine {
     return true;
   }
 
+  private resolveLocalFilePath(track: Song): string | null {
+    const rawLocal = String((track as any).localFilePath || '').trim();
+    if (rawLocal) return rawLocal;
+    const rawUrl = String(track.streamUrl || '').trim();
+    if (!rawUrl) return null;
+    if (rawUrl.startsWith('waveform-local://')) {
+      try {
+        const parsed = new URL(rawUrl);
+        return parsed.searchParams.get('path') || null;
+      } catch {
+        return null;
+      }
+    }
+    if (rawUrl.startsWith('local://')) {
+      return rawUrl.slice('local://'.length) || null;
+    }
+    if (rawUrl.startsWith('file://')) {
+      try {
+        const parsed = new URL(rawUrl);
+        let p = decodeURIComponent(parsed.pathname || '');
+        if (/^\/[A-Za-z]:\//.test(p)) p = p.slice(1);
+        return p || null;
+      } catch {
+        return null;
+      }
+    }
+    if (/^[A-Za-z]:[\\/]/.test(rawUrl) || rawUrl.startsWith('/')) {
+      return rawUrl;
+    }
+    return null;
+  }
+
+  private resolveYoutubeVideoId(track: Song): string | null {
+    if (track.isLocal || track.playbackSourceType === 'LOCAL') return null;
+    if (this.resolveLocalFilePath(track)) return null;
+    const id = String(track.videoId || '').trim();
+    return /^[A-Za-z0-9_-]{11}$/.test(id) ? id : null;
+  }
+
+  private stopNativePolling(): void {
+    if (this.nativePollTimer !== null) {
+      clearInterval(this.nativePollTimer);
+      this.nativePollTimer = null;
+    }
+    this.nativePollInFlight = false;
+  }
+
+  private startNativePolling(): void {
+    if (this.nativePollTimer !== null || !hasPlatformBridge()) return;
+    this.nativePollTimer = setInterval(() => {
+      if (this.activeBackend !== 'native_rust' || this.nativePollInFlight) return;
+      if (!hasPlatformBridge()) return;
+      const bridge = getPlatformBridge();
+      const capturedToken = this.playbackToken;
+      this.nativePollInFlight = true;
+      void Promise.all([
+        bridge.nativeAudioGetState?.(),
+        this.playbackState === 'PLAYING' ? bridge.nativeAudioGetSpectrum?.() : Promise.resolve(null),
+      ])
+        .then(([snap, spec]) => {
+          if (this.activeBackend !== 'native_rust' || capturedToken !== this.playbackToken || !snap) {
+            return;
+          }
+          this.nativeLastSnapshot = snap;
+          if (typeof snap.positionMs === 'number' && Number.isFinite(snap.positionMs)) {
+            this.nativePositionMs = Math.max(0, Math.round(snap.positionMs));
+            const activeDeck = this.activeDeckName === 'active' ? this.deckA : this.deckB;
+            activeDeck.positionMs = this.nativePositionMs;
+          }
+          if (typeof snap.durationMs === 'number' && Number.isFinite(snap.durationMs) && snap.durationMs > 0) {
+            this.nativeDurationMs = Math.round(snap.durationMs);
+          }
+          if (Array.isArray(spec)) {
+            this.nativeSpectrum = spec;
+          }
+          for (const cb of this.nativeStateSubscribers) {
+            try {
+              cb(snap);
+            } catch {
+              // Ignore subscriber error
+            }
+          }
+          if (snap.state === 'playing') {
+            if (this.playbackState !== 'PLAYING') {
+              this.playbackState = 'PLAYING';
+              this._emitStateChange('state');
+            } else {
+              this._emitStateChange('timeupdate');
+            }
+          } else if (snap.state === 'paused' && this.playbackState === 'PLAYING') {
+            this.playbackState = 'PAUSED';
+            this._emitStateChange('state');
+          } else if (snap.state === 'ended' && this.nativeEndedEmittedForToken !== capturedToken) {
+            this.nativeEndedEmittedForToken = capturedToken;
+            this.playbackState = 'PAUSED';
+            this._emitStateChange('state');
+            for (const cb of this.onTrackEndedSubscribers) {
+              try {
+                cb();
+              } catch {
+                // Ignore
+              }
+            }
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          this.nativePollInFlight = false;
+        });
+    }, 100);
+    (this.nativePollTimer as any)?.unref?.();
+  }
+
+  private syncDspSettingsToNative(): void {
+    if (!hasPlatformBridge()) return;
+    const bridge = getPlatformBridge();
+    void bridge.nativeAudioSetVolume?.(this.globalVolume);
+    void bridge.nativeAudioSetEq?.({
+      enabled: true,
+      preampDb: this.autoEqProfile?.preampGainDb ?? 0,
+      gainsDb: this.equalizerBands,
+    });
+    void bridge.nativeAudioSetAutoeq?.(this.autoEqProfile?.filters ?? []);
+    void bridge.nativeAudioSetVocalLevel?.(this.nativeVocalLevel);
+    void bridge.nativeAudioSetAcapellaSolo?.(this.nativeAcapellaSolo);
+    void bridge.nativeAudioSetLoudness?.(this.nativeLoudnessCfg);
+    void bridge.nativeAudioSetExclusiveMode?.(this.nativeExclusiveMode);
+    void bridge.nativeAudioSetAutomixConfig?.(this.nativeAutomixCfg);
+  }
+
   /**
    * Load track into designated deck ('active' or 'standby')
    */
@@ -1632,17 +1804,96 @@ export class AudioEngine {
         ? this.deckB
         : this.deckA;
 
-    if (deck === 'active') {
-      if (this.cachedVocalStem && this.cachedVocalStem.trackId !== track.videoId) {
-        this.cachedVocalStem = null;
+    if (deck === 'standby') {
+      const localNext = this.resolveLocalFilePath(track);
+      if (this.activeBackend === 'native_rust' && localNext && hasPlatformBridge()) {
+        try {
+          await getPlatformBridge().nativeAudioPreloadNextLocal?.({
+            trackId: track.videoId,
+            filePath: localNext,
+            title: track.title,
+          });
+        } catch {
+          // Non-fatal preload fallback
+        }
       }
-      this.clearPendingResumePosition();
-      this.crossfadeSequence++;
-      const other = target === this.deckA ? this.deckB : this.deckA;
-      other.pause();
-      other.setGain(0.0);
-      target.setGain(1.0);
-      target.setFallbackVolume(this.globalVolume);
+      target.needsStreamReResolution = false;
+      target.load(track);
+      return;
+    }
+
+    if (this.cachedVocalStem && this.cachedVocalStem.trackId !== track.videoId) {
+      this.cachedVocalStem = null;
+    }
+    this.clearPendingResumePosition();
+    this.crossfadeSequence++;
+    const other = target === this.deckA ? this.deckB : this.deckA;
+    other.pause();
+    other.setGain(0.0);
+    target.setGain(1.0);
+    target.setFallbackVolume(this.globalVolume);
+
+    // Pure-Rust Native Backend path when requested & available in Electron desktop host
+    if (this.requestedBackend === 'native_rust' && hasPlatformBridge()) {
+      const bridge = getPlatformBridge();
+      const nativeReady = Boolean(await bridge.nativeAudioIsAvailable?.());
+      if (token !== this.playbackToken) return;
+      if (nativeReady) {
+        const localPath = this.resolveLocalFilePath(track);
+        const ytId = this.resolveYoutubeVideoId(track);
+        if (localPath || ytId) {
+          try {
+            target.pause();
+            target.setGain(0.0);
+            const snap = localPath
+              ? await bridge.nativeAudioLoadLocal?.({
+                  trackId: track.videoId,
+                  filePath: localPath,
+                  title: track.title,
+                  autoplay: true,
+                })
+              : await bridge.nativeAudioLoadYoutube?.({
+                  trackId: track.videoId,
+                  videoId: ytId!,
+                  title: track.title,
+                  autoplay: true,
+                });
+            if (token !== this.playbackToken) return;
+            if (snap && snap.state !== 'error') {
+              this.activeBackend = 'native_rust';
+              this.nativeLastSnapshot = snap;
+              this.nativeEndedEmittedForToken = -1;
+              this.nativePositionMs = snap.positionMs || 0;
+              this.nativeDurationMs =
+                snap.durationMs || (track.durationSec ? Math.round(track.durationSec * 1000) : 0);
+              target.track = track;
+              target.positionMs = this.nativePositionMs;
+              target.needsStreamReResolution = false;
+              this.playbackState = snap.state === 'playing' ? 'PLAYING' : 'PAUSED';
+              this.syncDspSettingsToNative();
+              this.startNativePolling();
+              if (!this.cachedWaveforms.has(track.videoId)) {
+                const envelope = await this.waveformExtractor.getOrExtractWaveform(track.videoId);
+                this.setCachedWaveform(track.videoId, envelope);
+              }
+              if (token !== this.playbackToken) return;
+              this._emitStateChange('load');
+              return;
+            }
+          } catch {
+            // Fall through seamlessly to Web Audio fallback
+          }
+        }
+      }
+    }
+
+    // Fallback or explicit Web Audio backend: guarantee native engine is stopped so no double audio!
+    if (this.activeBackend === 'native_rust') {
+      this.activeBackend = 'web_audio';
+      this.stopNativePolling();
+      if (hasPlatformBridge()) {
+        void getPlatformBridge().nativeAudioStop?.().catch(() => {});
+      }
     }
 
     target.needsStreamReResolution = false;
@@ -1721,6 +1972,15 @@ export class AudioEngine {
     if (!current.track) {
       throw new Error('Cannot play: No track loaded in active deck');
     }
+    if (this.activeBackend === 'native_rust') {
+      if (hasPlatformBridge()) {
+        void getPlatformBridge().nativeAudioPlay?.();
+      }
+      this.startNativePolling();
+      this.playbackState = 'PLAYING';
+      this._emitStateChange('state');
+      return;
+    }
     if (this.ctx && this.ctx.state === 'suspended') {
       this.ctx.resume().then(() => {
         if (this.masterVolumeNode && this.ctx) {
@@ -1741,6 +2001,9 @@ export class AudioEngine {
 
   /** True while the active deck's media element is really playing (not paused/ended). */
   isActiveDeckAdvancing(): boolean {
+    if (this.activeBackend === 'native_rust') {
+      return this.playbackState === 'PLAYING';
+    }
     const deck = this.activeDeckName === 'active' ? this.deckA : this.deckB;
     const el = deck.audioElement;
     return !!el && !el.paused && !el.ended;
@@ -1751,6 +2014,14 @@ export class AudioEngine {
    */
   pause(): void {
     this.crossfadeSequence++;
+    if (this.activeBackend === 'native_rust') {
+      if (hasPlatformBridge()) {
+        void getPlatformBridge().nativeAudioPause?.();
+      }
+      this.playbackState = 'PAUSED';
+      this._emitStateChange();
+      return;
+    }
     const current = this.activeDeckName === 'active' ? this.deckA : this.deckB;
     current.pause();
     this.playbackState = 'PAUSED';
@@ -1765,10 +2036,21 @@ export class AudioEngine {
       throw new RangeError('Seek position must be a non-negative number');
     }
     this.playbackToken++;
+    this.abortAutomix();
     if (!this.isApplyingPendingResumeSeek) {
       this.clearPendingResumePosition();
     }
     const current = this.activeDeckName === 'active' ? this.deckA : this.deckB;
+    if (this.activeBackend === 'native_rust' && current.track) {
+      const clamped = Math.round(positionMs);
+      this.nativePositionMs = clamped;
+      current.positionMs = clamped;
+      if (hasPlatformBridge()) {
+        void getPlatformBridge().nativeAudioSeekMs?.(clamped);
+      }
+      this._emitStateChange('seek');
+      return;
+    }
     if (current.track) {
       current.seek(positionMs);
       this._emitStateChange('seek');
@@ -1783,6 +2065,9 @@ export class AudioEngine {
       throw new TypeError('Volume gain must be a number');
     }
     this.globalVolume = Math.max(0.0, Math.min(1.0, gain));
+    if (this.activeBackend === 'native_rust' && hasPlatformBridge()) {
+      void getPlatformBridge().nativeAudioSetVolume?.(this.globalVolume);
+    }
     if (this.masterVolumeNode && this.ctx) {
       try {
         const now = this.ctx.currentTime;
@@ -2081,6 +2366,13 @@ export class AudioEngine {
     }
     this.equalizerBands = [...gains];
     this.dspChain.equalizer.setBands(gains);
+    if (hasPlatformBridge()) {
+      void getPlatformBridge().nativeAudioSetEq?.({
+        enabled: true,
+        preampDb: this.autoEqProfile?.preampGainDb ?? 0,
+        gainsDb: gains,
+      });
+    }
 
     // Synchronize live Web Audio BiquadFilterNodes
     if (this.eqFilterNodes.length === 10 && this.ctx) {
@@ -2221,12 +2513,18 @@ export class AudioEngine {
       this.autoEqProfile = null;
       this.dspChain.clearAutoEqProfile();
       this.applyWebAudioAutoEqChain(null);
+      if (hasPlatformBridge()) {
+        void getPlatformBridge().nativeAudioSetAutoeq?.([]);
+      }
       return false;
     }
 
     this.autoEqProfile = profile;
     this.dspChain.setAutoEqProfile(profile.filters, profile.preampGainDb);
     this.applyWebAudioAutoEqChain(profile);
+    if (hasPlatformBridge()) {
+      void getPlatformBridge().nativeAudioSetAutoeq?.(profile.filters || []);
+    }
     return true;
   }
 
@@ -2374,12 +2672,18 @@ export class AudioEngine {
 
   dispose(): void {
     this.stopDeviceMonitoring();
+    this.stopNativePolling();
+    if (this.activeBackend === 'native_rust' && hasPlatformBridge()) {
+      void getPlatformBridge().nativeAudioStop?.().catch(() => {});
+    }
+    this.activeBackend = 'web_audio';
     this.playbackToken++;
     this.crossfadeSequence++;
     this.clearPendingResumePosition();
     this.deckA.teardownSource();
     this.deckB.teardownSource();
     this.livePcmSubscribers.clear();
+    this.nativeStateSubscribers.clear();
     this.stateChangeSubscribers.clear();
     this.onTrackEndedSubscribers.clear();
     this.onPrematureEndedSubscribers.clear();
@@ -2389,6 +2693,96 @@ export class AudioEngine {
     this.cachedVocalStem = null;
     this.ctx?.close?.().catch(() => {});
     this.playbackState = 'IDLE';
+  }
+
+  public setAudioBackend(backend: AudioEngineBackend): void {
+    const next: AudioEngineBackend = backend === 'web_audio' ? 'web_audio' : 'native_rust';
+    if (this.requestedBackend === next) return;
+    this.requestedBackend = next;
+    if (next === 'web_audio' && this.activeBackend === 'native_rust') {
+      this.activeBackend = 'web_audio';
+      this.stopNativePolling();
+      if (hasPlatformBridge()) {
+        void getPlatformBridge().nativeAudioStop?.().catch(() => {});
+      }
+      this._emitStateChange('state');
+    }
+  }
+
+  public getActiveAudioBackend(): AudioEngineBackend {
+    return this.activeBackend;
+  }
+
+  public setExclusiveMode(enabled: boolean): void {
+    this.nativeExclusiveMode = Boolean(enabled);
+    if (hasPlatformBridge()) {
+      void getPlatformBridge().nativeAudioSetExclusiveMode?.(this.nativeExclusiveMode);
+    }
+  }
+
+  public setLoudnessConfig(cfg: Partial<NativeLoudnessSettings>): void {
+    this.nativeLoudnessCfg = {
+      enabled: cfg.enabled ?? this.nativeLoudnessCfg.enabled,
+      targetLufs:
+        typeof cfg.targetLufs === 'number' && Number.isFinite(cfg.targetLufs)
+          ? Math.max(-23, Math.min(-9, cfg.targetLufs))
+          : this.nativeLoudnessCfg.targetLufs,
+      truePeakLimiter: cfg.truePeakLimiter ?? this.nativeLoudnessCfg.truePeakLimiter,
+    };
+    if (hasPlatformBridge()) {
+      void getPlatformBridge().nativeAudioSetLoudness?.(this.nativeLoudnessCfg);
+    }
+  }
+
+  public setVocalLevel(level: number, acapellaSolo = false): void {
+    const safeLevel = Number.isFinite(level) ? Math.max(0, Math.min(2, level)) : 1.0;
+    const solo = Boolean(acapellaSolo) || safeLevel >= 1.98;
+    this.nativeVocalLevel = safeLevel;
+    this.nativeAcapellaSolo = solo;
+    if (hasPlatformBridge()) {
+      void getPlatformBridge().nativeAudioSetVocalLevel?.(safeLevel);
+      void getPlatformBridge().nativeAudioSetAcapellaSolo?.(solo);
+    }
+    if (solo) {
+      this.setKaraokeMode(true, 1.0, true);
+    } else if (safeLevel > 1.02) {
+      this.setKaraokeMode(true, Math.min(1, safeLevel - 1.0), true);
+    } else if (safeLevel < 0.995) {
+      this.setKaraokeMode(true, safeLevel, false);
+    } else {
+      this.setKaraokeMode(false, 1.0, false);
+    }
+  }
+
+  public setAutomixConfig(cfg: NativeAutomixSettings): void {
+    this.nativeAutomixCfg = { ...cfg };
+    if (hasPlatformBridge()) {
+      void getPlatformBridge().nativeAudioSetAutomixConfig?.(cfg);
+    }
+  }
+
+  public abortAutomix(): void {
+    if (hasPlatformBridge()) {
+      void getPlatformBridge().nativeAudioAbortAutomix?.();
+    }
+  }
+
+  public getHardwarePositionMs(): number | null {
+    if (this.activeBackend !== 'native_rust') return null;
+    return this.nativePositionMs;
+  }
+
+  public getNativeEngineSnapshot(): any {
+    return this.nativeLastSnapshot;
+  }
+
+  public getAutomixTelemetry(): any {
+    return this.nativeLastSnapshot?.automix ?? null;
+  }
+
+  public subscribeNativeState(cb: (snapshot: any) => void): () => void {
+    this.nativeStateSubscribers.add(cb);
+    return () => this.nativeStateSubscribers.delete(cb);
   }
 
   public getAudioOutputLatencySeconds(): number {
@@ -2688,6 +3082,9 @@ export class AudioEngine {
    * Returns 0 if no audio element or src is bound.
    */
   public getCurrentTime(): number {
+    if (this.activeBackend === 'native_rust') {
+      return Math.max(0, this.nativePositionMs / 1000);
+    }
     const activeDeck = this.activeDeckName === 'active' ? this.deckA : this.deckB;
     const el = activeDeck.audioElement;
     if (!el || !(el.getAttribute('src') || el.src)) {
@@ -2707,6 +3104,9 @@ export class AudioEngine {
    * Read real-time playback position from the active deck's HTMLAudioElement when metadata is loaded.
    */
   getCurrentPositionMs(): number {
+    if (this.activeBackend === 'native_rust') {
+      return this.nativePositionMs;
+    }
     const activeDeck = this.activeDeckName === 'active' ? this.deckA : this.deckB;
     const el = activeDeck.audioElement;
     if (!el || !(el.getAttribute('src') || el.src)) {
@@ -2754,6 +3154,9 @@ export class AudioEngine {
    * Read real-time duration from the active deck's HTMLAudioElement if available.
    */
   getCurrentDurationMs(): number {
+    if (this.activeBackend === 'native_rust' && this.nativeDurationMs > 0) {
+      return this.nativeDurationMs;
+    }
     const activeDeck = this.activeDeckName === 'active' ? this.deckA : this.deckB;
     return activeDeck.syncDurationFromElement();
   }
@@ -2928,6 +3331,40 @@ export class AudioEngine {
     target.trebleEnergy = 0;
     target.beatDetected = false;
     target.isDownbeat = false;
+
+    if (this.activeBackend === 'native_rust') {
+      const spec = this.nativeSpectrum;
+      if (spec.length >= 16 && this.playbackState === 'PLAYING') {
+        let bassAcc = 0;
+        let midAcc = 0;
+        let trebleAcc = 0;
+        let rmsAcc = 0;
+        const bassCount = Math.min(8, spec.length);
+        const midEnd = Math.min(36, spec.length);
+        for (let i = 0; i < bassCount; i++) bassAcc += spec[i];
+        for (let i = bassCount; i < midEnd; i++) midAcc += spec[i];
+        for (let i = midEnd; i < spec.length; i++) trebleAcc += spec[i];
+        for (let i = 0; i < spec.length; i++) rmsAcc += spec[i] * spec[i];
+        const bass = Math.max(0, Math.min(1, bassAcc / Math.max(1, bassCount)));
+        const mid = Math.max(0, Math.min(1, midAcc / Math.max(1, midEnd - bassCount)));
+        const treble = Math.max(0, Math.min(1, trebleAcc / Math.max(1, spec.length - midEnd)));
+        const rms = Math.max(0, Math.min(1, Math.sqrt(rmsAcc / spec.length)));
+        const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        const isBeat = bass > 0.18 && bass > this.metricsRollingBass * 1.25 && nowMs - this.metricsLastBeatMs > 170;
+        if (isBeat) {
+          this.metricsLastBeatMs = nowMs;
+          this.beatCountSinceDownbeat += 1;
+        }
+        this.metricsRollingBass = this.metricsRollingBass * 0.82 + bass * 0.18;
+        target.rmsLevel = rms;
+        target.bassEnergy = bass;
+        target.midEnergy = mid;
+        target.trebleEnergy = treble;
+        target.beatDetected = isBeat;
+        target.isDownbeat = isBeat && this.beatCountSinceDownbeat % 4 === 1;
+      }
+      return target;
+    }
 
     const activeDeck = this.activeDeckName === 'active' ? this.deckA : this.deckB;
     const isCtxInactive =

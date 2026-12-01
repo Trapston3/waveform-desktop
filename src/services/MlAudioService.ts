@@ -39,6 +39,14 @@ export interface LyricAutoSyncResult {
   confidence: number;
 }
 
+export const MIN_ML_OFFSET_MS = -60000;
+export const MAX_ML_OFFSET_MS = 60000;
+
+export function clampMlOffsetMs(offsetMs: number): number {
+  if (!Number.isFinite(offsetMs)) return 0;
+  return Math.max(MIN_ML_OFFSET_MS, Math.min(MAX_ML_OFFSET_MS, Math.round(offsetMs)));
+}
+
 function getElectronApi(): any | null {
   return hasPlatformBridge() ? getPlatformBridge() : null;
 }
@@ -111,12 +119,13 @@ export function estimateLyricOffsetMsFallback(
     return weightSum > 0 ? total / weightSum : -1;
   };
 
+  const maxSearchMs = Math.min(MAX_ML_OFFSET_MS, Math.max(12000, Math.ceil(durationSec * 1000)));
   let bestMs = 0;
   let bestScore = -Infinity;
   let scoreSum = 0;
   let count = 0;
 
-  for (let ms = -12000; ms <= 12000; ms += 100) {
+  for (let ms = -maxSearchMs; ms <= maxSearchMs; ms += 100) {
     const s = scoreOffset(ms);
     scoreSum += s;
     count++;
@@ -127,8 +136,8 @@ export function estimateLyricOffsetMsFallback(
     }
   }
 
-  const fineMin = Math.max(-12000, bestMs - 150);
-  const fineMax = Math.min(12000, bestMs + 150);
+  const fineMin = Math.max(-maxSearchMs, bestMs - 150);
+  const fineMax = Math.min(maxSearchMs, bestMs + 150);
   for (let ms = fineMin; ms <= fineMax; ms += 25) {
     const adjusted = scoreOffset(ms) - Math.abs(ms) * 1e-6;
     if (adjusted > bestScore) {
@@ -142,7 +151,7 @@ export function estimateLyricOffsetMsFallback(
   const confidence = Math.round(Math.max(0, Math.min(1, margin / 0.35)) * 100) / 100;
 
   return {
-    offsetMs: Math.max(-12000, Math.min(12000, bestMs)),
+    offsetMs: clampMlOffsetMs(bestMs),
     confidence,
   };
 }
@@ -421,7 +430,7 @@ class MlAudioServiceImpl {
         });
         if (res && Number.isFinite(res.offsetMs)) {
           return {
-            offsetMs: res.offsetMs,
+            offsetMs: clampMlOffsetMs(res.offsetMs),
             confidence: Number.isFinite(res.confidence) ? res.confidence : 0,
           };
         }

@@ -100,7 +100,13 @@ function main() {
 
   const scoopManifestPath = path.resolve(rootDir, 'packaging/scoop/waveform.json');
   const portableExe = exeFiles.find((name) => name.toLowerCase().startsWith('waveform-portable-'));
-  if (fs.existsSync(scoopManifestPath) && portableExe) {
+  const isPrerelease = String(version).split('+')[0].includes('-');
+  const forceScoop = process.argv.includes('--force-scoop');
+  if (isPrerelease && !forceScoop) {
+    console.log(
+      `[generate-checksums] Skipping Scoop manifest update for pre-release v${version} (pass --force-scoop to override)`
+    );
+  } else if (fs.existsSync(scoopManifestPath) && portableExe) {
     try {
       const portableInfo = metadataByFile.get(portableExe);
       const manifest = JSON.parse(fs.readFileSync(scoopManifestPath, 'utf-8'));

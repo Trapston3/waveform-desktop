@@ -1,6 +1,6 @@
 {
   "name": "waveform-desktop",
-  "version": "1.3.9",
+  "version": "1.4.0-beta.1",
   "description": "WaveForm Windows Desktop Client",
   "private": true,
   "type": "module",
@@ -16,7 +16,7 @@
     "electron:dev": "node scripts/dev.mjs",
     "electron:build": "npm run build",
     "build:rust": "cargo build --release --manifest-path native/Cargo.toml -p waveform-napi && node -e \"const fs=require('fs'); fs.copyFileSync('native/target/release/waveform_napi.dll','native/waveform-core/waveform-core.win32-x64-msvc.node');\"",
-    "test:rust": "cargo test --manifest-path native/Cargo.toml --workspace",
+    "test:rust": "cargo test --manifest-path native/Cargo.toml --workspace && cargo run --manifest-path native/Cargo.toml -p waveform-core --bin waveform-verify -- --sample src/assets/samples/test_sample.wav",
     "bench:baseline": "node scripts/bench-baseline.mjs",
     "dist:win": "npm run build:rust && npm run build && electron-builder --win nsis portable --publish never && node scripts/generate-checksums.mjs"
   },

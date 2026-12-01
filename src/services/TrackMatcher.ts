@@ -33,6 +33,14 @@ export interface TitleParts {
 }
 
 export class TrackMatcher {
+  public static canonicalTrackKey(title: string, artist = ''): string {
+    const cleaned = this.normalize(title)
+      .replace(/\(\s*from\s+[^)]*\)/gi, ' ')
+      .replace(/\b(?:t-series|zee music|sony music india|yrf|tips|saregama)\b/gi, ' ')
+      .replace(/\b(?:full|official|music|video|audio|lyrics|lyrical|hd|4k)\b/gi, ' ');
+    const parsed = this.parseTitle(cleaned, artist);
+    return `${parsed.core}|${[...parsed.versions].sort().join(',')}|${[...this.artistNames(artist)].sort().join(',')}`;
+  }
   public static readonly VERSION_WORDS = new Set([
     'remix', 'remixes', 'rmx', 'refix', 'flip', 'bootleg', 'mashup', 'medley',
     'live', 'concert', 'unplugged', 'acoustic', 'instrumental', 'karaoke',

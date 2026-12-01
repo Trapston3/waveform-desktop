@@ -37,6 +37,7 @@ const {
   normalizeSyncedLines,
   detectSyncType,
   scoreLrclibCandidate,
+  buildLyricsQueryPairs,
 } = await import(pathToFileURL(path.join(rootDir, 'src/services/LyricsService.ts')).href);
 const { TrackMatcher } = await import(
   pathToFileURL(path.join(rootDir, 'src/services/TrackMatcher.ts')).href
@@ -404,5 +405,51 @@ describe('Synced-First Multi-Provider Lyrics Waterfall & Plain Fallback', () => 
       1000
     );
     assert.ok(Math.abs(resClamped.timeSeconds - 9.25) < 1e-6);
+  });
+
+  test('buildLyricsQueryPairs cleans Bollywood soundtrack bloat while preserving Reprise/Unplugged and multi-artist credits', () => {
+    const pairs = buildLyricsQueryPairs(
+      'Tum Hi Ho (From "Aashiqui 2") [Reprise] - Full Video 4K',
+      'Arijit Singh & Mithoon feat. Tulsi Kumar'
+    );
+    assert.ok(pairs.length >= 2);
+    assert.ok(
+      pairs.some((p) => /tum hi ho/i.test(p.title) && /reprise/i.test(p.title)),
+      'Version marker (Reprise) must be preserved when cleaning soundtrack bloat'
+    );
+    assert.ok(
+      pairs.every((p) => !/full video|4k|aashiqui/i.test(p.title)),
+      'Movie tag and video spam must be stripped from cleaned title'
+    );
+    assert.ok(
+      pairs.some((p) => p.artist.toLowerCase() === 'arijit singh'),
+      'Individual artist query candidate must be emitted for collaborations'
+    );
+  });
+
+  test('lyricsStore.syncLineToNow and setOffsetForTrack support +/-60000ms offset range', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'waveform-lyrics-60s-'));
+    try {
+      const storage = new StorageService(path.join(tmpDir, 'db.sqlite'));
+      setLyricsPreferenceStorageForTests(storage);
+
+      const offsetApplied = await useLyricsStore
+        .getState()
+        .syncLineToNow('trk-sync-now', 18000, 12500);
+      assert.equal(offsetApplied, 5500);
+
+      const clampedHigh = await useLyricsStore
+        .getState()
+        .syncLineToNow('trk-sync-now', 90000, 10000);
+      assert.equal(clampedHigh, 60000);
+
+      await useLyricsStore.getState().setOffsetForTrack('trk-sync-now', -90000);
+      const pref = await storage.getTrackLyricsPreference('trk-sync-now');
+      assert.equal(pref?.offsetMs, -60000);
+    } finally {
+      setLyricsPreferenceStorageForTests(null);
+      useLyricsStore.getState().clearLyrics();
+      await fs.rm(tmpDir, { recursive: true, force: true });
+    }
   });
 });

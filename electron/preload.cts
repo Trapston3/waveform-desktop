@@ -97,14 +97,68 @@ export interface ElectronAPI {
   lvBroadcastState: (payload: any) => void;
   onLvStateBroadcast: (callback: (payload: any) => void) => () => void;
   onLvPlatformEvent: (callback: (evt: { type: string; data?: any }) => void) => () => void;
-  updaterCheck: () => Promise<any>;
+  updaterCheck: (options?: { includeBetaUpdates?: boolean }) => Promise<any>;
   updaterDownloadAndInstall: () => Promise<any>;
   updaterDismissForSession: () => Promise<any>;
+  updaterAcknowledgeUpdateToast: () => Promise<any>;
   updaterGetState: () => Promise<any>;
   updaterOpenReleasePage: () => Promise<any>;
   onUpdaterStateChanged: (callback: (state: any) => void) => () => void;
   getNativeCoreStatus: () => Promise<any>;
   initNativeOnnxModels: () => Promise<any>;
+  nativeAudioIsAvailable: () => Promise<boolean>;
+  nativeAudioLoadLocal: (payload: {
+    trackId: string;
+    filePath: string;
+    title?: string | null;
+    autoplay?: boolean;
+  }) => Promise<any>;
+  nativeAudioLoadYoutube: (payload: {
+    trackId: string;
+    videoId: string;
+    cookie?: string | null;
+    poToken?: string | null;
+    visitorData?: string | null;
+    title?: string | null;
+    autoplay?: boolean;
+  }) => Promise<any>;
+  nativeAudioPreloadNextLocal: (payload: {
+    trackId: string;
+    filePath: string;
+    title?: string | null;
+  }) => Promise<any>;
+  nativeAudioPlay: () => Promise<boolean>;
+  nativeAudioPause: () => Promise<boolean>;
+  nativeAudioStop: () => Promise<boolean>;
+  nativeAudioSeekMs: (positionMs: number) => Promise<number>;
+  nativeAudioSetVolume: (volume: number) => Promise<boolean>;
+  nativeAudioSetEq: (payload: {
+    enabled: boolean;
+    preampDb: number;
+    gainsDb: number[];
+  }) => Promise<boolean>;
+  nativeAudioSetAutoeq: (filters: any[]) => Promise<boolean>;
+  nativeAudioSetVocalLevel: (level: number) => Promise<boolean>;
+  nativeAudioSetAcapellaSolo: (solo: boolean) => Promise<boolean>;
+  nativeAudioSetLoudness: (payload: {
+    enabled: boolean;
+    targetLufs: number;
+    truePeakLimiter: boolean;
+  }) => Promise<boolean>;
+  nativeAudioSetExclusiveMode: (enabled: boolean) => Promise<boolean>;
+  nativeAudioSetOutputDevice: (deviceName?: string | null) => Promise<boolean>;
+  nativeAudioSetAutomixConfig: (payload: {
+    enabled: boolean;
+    style: string;
+    preferredBars: number;
+    maxRampBpmPerBar?: number;
+  }) => Promise<boolean>;
+  nativeAudioAbortAutomix: () => Promise<boolean>;
+  nativeAudioGetState: () => Promise<any>;
+  nativeAudioGetSpectrum: () => Promise<number[]>;
+  nativeAudioGetWaveform: () => Promise<number[]>;
+  nativeAudioListDevices: () => Promise<any[]>;
+  probeTrackMetadata: (filePath: string) => Promise<any>;
   replayLoad: () => Promise<{ version: number; entries: any[] }>;
   replayAppend: (entry: any) => Promise<{ ok: boolean; count: number }>;
   replayFlush: (entries: any[]) => Promise<{ ok: boolean; count: number; entries?: any[] }>;
@@ -276,9 +330,11 @@ const electronAPI: ElectronAPI = {
       ipcRenderer.removeListener('lv-platform-event', handler);
     };
   },
-  updaterCheck: () => ipcRenderer.invoke('updater:check'),
+  updaterCheck: (options?: { includeBetaUpdates?: boolean }) =>
+    ipcRenderer.invoke('updater:check', options),
   updaterDownloadAndInstall: () => ipcRenderer.invoke('updater:downloadAndInstall'),
   updaterDismissForSession: () => ipcRenderer.invoke('updater:dismissForSession'),
+  updaterAcknowledgeUpdateToast: () => ipcRenderer.invoke('updater:acknowledgeUpdateToast'),
   updaterGetState: () => ipcRenderer.invoke('updater:getState'),
   updaterOpenReleasePage: () => ipcRenderer.invoke('updater:openReleasePage'),
   onUpdaterStateChanged: (callback: (state: any) => void) => {
@@ -290,6 +346,58 @@ const electronAPI: ElectronAPI = {
   },
   getNativeCoreStatus: () => ipcRenderer.invoke('nativeCore:status'),
   initNativeOnnxModels: () => ipcRenderer.invoke('nativeCore:onnxInit'),
+  nativeAudioIsAvailable: () => ipcRenderer.invoke('native-audio:available'),
+  nativeAudioLoadLocal: (payload: {
+    trackId: string;
+    filePath: string;
+    title?: string | null;
+    autoplay?: boolean;
+  }) => ipcRenderer.invoke('native-audio:loadLocal', payload),
+  nativeAudioLoadYoutube: (payload: {
+    trackId: string;
+    videoId: string;
+    cookie?: string | null;
+    poToken?: string | null;
+    visitorData?: string | null;
+    title?: string | null;
+    autoplay?: boolean;
+  }) => ipcRenderer.invoke('native-audio:loadYoutube', payload),
+  nativeAudioPreloadNextLocal: (payload: {
+    trackId: string;
+    filePath: string;
+    title?: string | null;
+  }) => ipcRenderer.invoke('native-audio:preloadNextLocal', payload),
+  nativeAudioPlay: () => ipcRenderer.invoke('native-audio:play'),
+  nativeAudioPause: () => ipcRenderer.invoke('native-audio:pause'),
+  nativeAudioStop: () => ipcRenderer.invoke('native-audio:stop'),
+  nativeAudioSeekMs: (positionMs: number) => ipcRenderer.invoke('native-audio:seekMs', positionMs),
+  nativeAudioSetVolume: (volume: number) => ipcRenderer.invoke('native-audio:setVolume', volume),
+  nativeAudioSetEq: (payload: { enabled: boolean; preampDb: number; gainsDb: number[] }) =>
+    ipcRenderer.invoke('native-audio:setEq', payload),
+  nativeAudioSetAutoeq: (filters: any[]) => ipcRenderer.invoke('native-audio:setAutoeq', filters),
+  nativeAudioSetVocalLevel: (level: number) => ipcRenderer.invoke('native-audio:setVocalLevel', level),
+  nativeAudioSetAcapellaSolo: (solo: boolean) => ipcRenderer.invoke('native-audio:setAcapellaSolo', solo),
+  nativeAudioSetLoudness: (payload: {
+    enabled: boolean;
+    targetLufs: number;
+    truePeakLimiter: boolean;
+  }) => ipcRenderer.invoke('native-audio:setLoudness', payload),
+  nativeAudioSetExclusiveMode: (enabled: boolean) =>
+    ipcRenderer.invoke('native-audio:setExclusiveMode', enabled),
+  nativeAudioSetOutputDevice: (deviceName?: string | null) =>
+    ipcRenderer.invoke('native-audio:setOutputDevice', deviceName ?? null),
+  nativeAudioSetAutomixConfig: (payload: {
+    enabled: boolean;
+    style: string;
+    preferredBars: number;
+    maxRampBpmPerBar?: number;
+  }) => ipcRenderer.invoke('native-audio:setAutomixConfig', payload),
+  nativeAudioAbortAutomix: () => ipcRenderer.invoke('native-audio:abortAutomix'),
+  nativeAudioGetState: () => ipcRenderer.invoke('native-audio:getState'),
+  nativeAudioGetSpectrum: () => ipcRenderer.invoke('native-audio:getSpectrum'),
+  nativeAudioGetWaveform: () => ipcRenderer.invoke('native-audio:getWaveform'),
+  nativeAudioListDevices: () => ipcRenderer.invoke('native-audio:listDevices'),
+  probeTrackMetadata: (filePath: string) => ipcRenderer.invoke('native-probe:track', filePath),
   replayLoad: () => ipcRenderer.invoke('replay:load'),
   replayAppend: (entry: any) => ipcRenderer.invoke('replay:append', entry),
   replayFlush: (entries: any[]) => ipcRenderer.invoke('replay:flush', entries),

@@ -25,6 +25,9 @@ const {
   hasNonLatinScript,
   transliterateToLatin,
   mapRomanizedWords,
+  isLikelyHinglish,
+  translateHinglishOffline,
+  translateLinesToEnglish,
 } = await import('../../src/utils/transliterate.ts');
 
 const {
@@ -469,5 +472,41 @@ describe('WS4: Offline Romanization & Multi-Script Pipeline', () => {
       '#5eead4'
     );
     assert.ok(ctx.ops.length > 0);
+  });
+
+  test('isLikelyHinglish, translateHinglishOffline, and translateLinesToEnglish produce real English meanings (never identity romanization)', async () => {
+    assert.equal(isLikelyHinglish('kesariya tera ishq hai piya'), true);
+    assert.equal(isLikelyHinglish('Never gonna give you up'), false);
+
+    const offline = translateHinglishOffline('kesariya tera ishq hai piya');
+    assert.equal(offline, 'Saffron-hued is your love, my beloved');
+    assert.notEqual(offline.toLowerCase(), 'kesariya tera ishq hai piya');
+
+    const prevFetch = globalThis.fetch;
+    const requestedUrls = [];
+    try {
+      globalThis.fetch = async (url) => {
+        requestedUrls.push(String(url));
+        const u = String(url);
+        if (u.includes('sl=auto')) {
+          // Simulate sl=auto returning untouched Hinglish (common Google Translate failure)
+          return new Response(JSON.stringify([[['dil sambhal ja zara\ntum hi ho', 'dil sambhal ja zara\ntum hi ho']]]), { status: 200 });
+        }
+        if (u.includes('sl=hi')) {
+          return new Response(
+            JSON.stringify([[['O heart, steady yourself a little\nYou are the only one', 'dil sambhal ja zara\ntum hi ho']]]),
+            { status: 200 }
+          );
+        }
+        return new Response('', { status: 404 });
+      };
+
+      const translated = await translateLinesToEnglish(['dil sambhal ja zara', 'tum hi ho']);
+      assert.ok(requestedUrls.some((u) => u.includes('sl=hi')), 'Must retry with sl=hi when sl=auto echoes Hinglish unchanged');
+      assert.equal(translated[0], 'O heart, steady yourself a little');
+      assert.equal(translated[1], 'You are the only one');
+    } finally {
+      globalThis.fetch = prevFetch;
+    }
   });
 });

@@ -165,12 +165,23 @@ export const UpdatePromptModal: React.FC = () => {
         <div
           role="status"
           data-testid="update-failed-toast"
+          style={{ position: 'fixed' }}
           onClick={dismissUpdatedToast}
-          className="fixed bottom-24 right-6 z-[75] flex items-center gap-2.5 px-4 py-2.5 rounded-2xl liquid-glass-capsule border border-red-400/40 text-xs font-semibold text-white shadow-2xl cursor-pointer animate-in fade-in slide-in-from-bottom-2 duration-200"
+          className="fixed bottom-24 right-6 z-[75] w-fit max-w-sm flex items-center gap-2.5 px-4 py-2.5 rounded-2xl liquid-glass-capsule border border-red-400/40 text-xs font-semibold text-white shadow-2xl cursor-pointer animate-in fade-in slide-in-from-bottom-2 duration-200"
         >
           <AlertTriangle size={15} className="text-red-400 shrink-0" />
-          <span>Update failed — rolled back (see updater.log)</span>
-          <X size={13} className="text-white/50 hover:text-white ml-1" />
+          <span className="truncate">Update failed — rolled back (see updater.log)</span>
+          <button
+            type="button"
+            aria-label="Dismiss update failed notification"
+            onClick={(e) => {
+              e.stopPropagation();
+              dismissUpdatedToast();
+            }}
+            className="ml-1 p-0.5 rounded-full text-white/60 hover:text-white hover:bg-white/10 transition-colors cursor-pointer shrink-0"
+          >
+            <X size={13} />
+          </button>
         </div>
       );
     }
@@ -178,18 +189,33 @@ export const UpdatePromptModal: React.FC = () => {
       <div
         role="status"
         data-testid="updated-confirmation-toast"
+        style={{ position: 'fixed' }}
         onClick={dismissUpdatedToast}
-        className="fixed bottom-24 right-6 z-[75] flex items-center gap-2.5 px-4 py-2.5 rounded-2xl liquid-glass-capsule border border-emerald-400/35 text-xs font-semibold text-white shadow-2xl cursor-pointer animate-in fade-in slide-in-from-bottom-2 duration-200"
+        className="fixed bottom-24 right-6 z-[75] w-fit max-w-sm flex items-center gap-2.5 px-4 py-2.5 rounded-2xl liquid-glass-capsule border border-emerald-400/35 text-xs font-semibold text-white shadow-2xl cursor-pointer animate-in fade-in slide-in-from-bottom-2 duration-200"
       >
         <ShieldCheck size={15} className="text-emerald-400 shrink-0" />
-        <span>Updated to v{state.currentVersion}</span>
-        <X size={13} className="text-white/50 hover:text-white ml-1" />
+        <span className="truncate">Updated to v{state.currentVersion}</span>
+        <button
+          type="button"
+          aria-label="Dismiss updated confirmation notification"
+          onClick={(e) => {
+            e.stopPropagation();
+            dismissUpdatedToast();
+          }}
+          className="ml-1 p-0.5 rounded-full text-white/60 hover:text-white hover:bg-white/10 transition-colors cursor-pointer shrink-0"
+        >
+          <X size={13} />
+        </button>
       </div>
     );
   }
 
   const latestLabel = state.latestVersion ? `v${state.latestVersion}` : 'Latest';
   const currentLabel = `v${state.currentVersion}`;
+  const isBetaUpdate = Boolean(
+    state.isPrerelease ||
+      (typeof state.latestVersion === 'string' && state.latestVersion.split('+')[0].includes('-'))
+  );
   const progress = state.progress;
   const percent = progress ? Math.max(0, Math.min(100, progress.percent)) : 0;
 
@@ -224,6 +250,14 @@ export const UpdatePromptModal: React.FC = () => {
                 <h2 id="waveform-update-modal-title" className="text-base font-bold tracking-tight">
                   WaveForm Update
                 </h2>
+                {isBetaUpdate && (
+                  <span
+                    data-testid="update-beta-badge"
+                    className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-amber-500/20 border border-amber-400/40 text-amber-300"
+                  >
+                    BETA
+                  </span>
+                )}
                 <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--color-accent)]/15 border border-[var(--color-accent)]/30 text-[var(--color-accent)]">
                   <span>{currentLabel}</span>
                   <ArrowRight size={11} />

@@ -83,6 +83,18 @@ export interface LrcEditorModalProps {
   currentPositionMs: number;
 }
 
+export const MIN_LRC_EDITOR_OFFSET_MS = -60000;
+export const MAX_LRC_EDITOR_OFFSET_MS = 60000;
+
+function formatOffsetLabel(ms: number): string {
+  const safe = Number.isFinite(ms) ? Math.round(ms) : 0;
+  const sign = safe > 0 ? '+' : '';
+  if (Math.abs(safe) >= 1000) {
+    return `${sign}${(safe / 1000).toFixed(1)}s (${sign}${safe}ms)`;
+  }
+  return `${sign}${safe}ms`;
+}
+
 function formatLrcStamp(ms: number): string {
   const safe = Math.max(0, Math.round(Number.isFinite(ms) ? ms : 0));
   const totalSec = Math.floor(safe / 1000);
@@ -210,7 +222,10 @@ export const LrcEditorModal: React.FC<LrcEditorModalProps> = ({
 
   const applyOffset = (nextOffsetMs: number) => {
     if (!trackKey) return;
-    const clamped = Math.max(-2000, Math.min(2000, Math.round(nextOffsetMs)));
+    const clamped = Math.max(
+      MIN_LRC_EDITOR_OFFSET_MS,
+      Math.min(MAX_LRC_EDITOR_OFFSET_MS, Math.round(nextOffsetMs))
+    );
     if (typeof setOffsetForTrack === 'function') {
       void Promise.resolve(setOffsetForTrack(trackKey, clamped)).catch(() => {});
     } else {
@@ -477,52 +492,78 @@ export const LrcEditorModal: React.FC<LrcEditorModalProps> = ({
               </button>
             </div>
           </div>
-          {/* Interactive Timing Offset */}
-          <div className="p-3.5 rounded-xl bg-white/[0.04] border border-white/10 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2 text-xs">
-              <Clock size={14} className="text-cyan-300" />
-              <span className="font-semibold">Live Sync Offset:</span>
-              <span className="font-mono text-cyan-300 font-bold">
-                {currentOffsetMs > 0 ? `+${currentOffsetMs}ms` : `${currentOffsetMs}ms`}
-              </span>
+          {/* Interactive Timing Offset (-60s..+60s) */}
+          <div className="p-3.5 rounded-xl bg-white/[0.04] border border-white/10 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-xs">
+                <Clock size={14} className="text-cyan-300" />
+                <span className="font-semibold">Live Sync Offset:</span>
+                <span className="font-mono text-cyan-300 font-bold">
+                  {formatOffsetLabel(currentOffsetMs)}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono">
+                <button
+                  type="button"
+                  onClick={() => applyOffset(currentOffsetMs - 5000)}
+                  className="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 cursor-pointer"
+                >
+                  -5s
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyOffset(currentOffsetMs - 1000)}
+                  className="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 cursor-pointer"
+                >
+                  -1s
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyOffset(currentOffsetMs - 100)}
+                  className="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 cursor-pointer"
+                >
+                  -100ms
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyOffset(currentOffsetMs + 100)}
+                  className="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 cursor-pointer"
+                >
+                  +100ms
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyOffset(currentOffsetMs + 1000)}
+                  className="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 cursor-pointer"
+                >
+                  +1s
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyOffset(currentOffsetMs + 5000)}
+                  className="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 cursor-pointer"
+                >
+                  +5s
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyOffset(0)}
+                  className="px-2 py-1 rounded-lg bg-white/5 hover:bg-white/15 text-white/75 cursor-pointer"
+                >
+                  0ms
+                </button>
+              </div>
             </div>
-            <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono">
-              <button
-                type="button"
-                onClick={() => applyOffset(currentOffsetMs - 500)}
-                className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 cursor-pointer"
-              >
-                -500ms
-              </button>
-              <button
-                type="button"
-                onClick={() => applyOffset(currentOffsetMs - 100)}
-                className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 cursor-pointer"
-              >
-                -100ms
-              </button>
-              <button
-                type="button"
-                onClick={() => applyOffset(currentOffsetMs + 100)}
-                className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 cursor-pointer"
-              >
-                +100ms
-              </button>
-              <button
-                type="button"
-                onClick={() => applyOffset(currentOffsetMs + 500)}
-                className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 cursor-pointer"
-              >
-                +500ms
-              </button>
-              <button
-                type="button"
-                onClick={() => applyOffset(0)}
-                className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/15 text-white/75 cursor-pointer"
-              >
-                0ms
-              </button>
-            </div>
+            <input
+              aria-label="Live Sync Offset Slider"
+              type="range"
+              min={MIN_LRC_EDITOR_OFFSET_MS}
+              max={MAX_LRC_EDITOR_OFFSET_MS}
+              step={100}
+              value={Math.max(MIN_LRC_EDITOR_OFFSET_MS, Math.min(MAX_LRC_EDITOR_OFFSET_MS, currentOffsetMs))}
+              onChange={(e) => applyOffset(parseInt(e.target.value, 10))}
+              className="w-full h-1.5 accent-cyan-400 bg-white/20 rounded-lg cursor-pointer"
+            />
           </div>
 
           {/* Global LRC Timestamp Nudger */}

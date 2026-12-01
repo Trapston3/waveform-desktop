@@ -179,16 +179,70 @@ export interface PlatformBridge {
   onLvPlatformEvent: (callback: (evt: { type: string; data?: any }) => void) => () => void;
 
   // Updater
-  updaterCheck: () => Promise<any>;
+  updaterCheck: (options?: { includeBetaUpdates?: boolean }) => Promise<any>;
   updaterDownloadAndInstall: () => Promise<any>;
   updaterDismissForSession: () => Promise<any>;
+  updaterAcknowledgeUpdateToast: () => Promise<any>;
   updaterGetState: () => Promise<any>;
   updaterOpenReleasePage: () => Promise<any>;
   onUpdaterStateChanged: (callback: (state: any) => void) => () => void;
 
-  // Native Core & ML Audio
+  // Native Core & Pure-Rust Audio Engine
   getNativeCoreStatus: () => Promise<any>;
   initNativeOnnxModels: () => Promise<any>;
+  nativeAudioIsAvailable: () => Promise<boolean>;
+  nativeAudioLoadLocal: (payload: {
+    trackId: string;
+    filePath: string;
+    title?: string | null;
+    autoplay?: boolean;
+  }) => Promise<any>;
+  nativeAudioLoadYoutube: (payload: {
+    trackId: string;
+    videoId: string;
+    cookie?: string | null;
+    poToken?: string | null;
+    visitorData?: string | null;
+    title?: string | null;
+    autoplay?: boolean;
+  }) => Promise<any>;
+  nativeAudioPreloadNextLocal: (payload: {
+    trackId: string;
+    filePath: string;
+    title?: string | null;
+  }) => Promise<any>;
+  nativeAudioPlay: () => Promise<boolean>;
+  nativeAudioPause: () => Promise<boolean>;
+  nativeAudioStop: () => Promise<boolean>;
+  nativeAudioSeekMs: (positionMs: number) => Promise<number>;
+  nativeAudioSetVolume: (volume: number) => Promise<boolean>;
+  nativeAudioSetEq: (payload: {
+    enabled: boolean;
+    preampDb: number;
+    gainsDb: number[];
+  }) => Promise<boolean>;
+  nativeAudioSetAutoeq: (filters: any[]) => Promise<boolean>;
+  nativeAudioSetVocalLevel: (level: number) => Promise<boolean>;
+  nativeAudioSetAcapellaSolo: (solo: boolean) => Promise<boolean>;
+  nativeAudioSetLoudness: (payload: {
+    enabled: boolean;
+    targetLufs: number;
+    truePeakLimiter: boolean;
+  }) => Promise<boolean>;
+  nativeAudioSetExclusiveMode: (enabled: boolean) => Promise<boolean>;
+  nativeAudioSetOutputDevice: (deviceName?: string | null) => Promise<boolean>;
+  nativeAudioSetAutomixConfig: (payload: {
+    enabled: boolean;
+    style: string;
+    preferredBars: number;
+    maxRampBpmPerBar?: number;
+  }) => Promise<boolean>;
+  nativeAudioAbortAutomix: () => Promise<boolean>;
+  nativeAudioGetState: () => Promise<any>;
+  nativeAudioGetSpectrum: () => Promise<number[]>;
+  nativeAudioGetWaveform: () => Promise<number[]>;
+  nativeAudioListDevices: () => Promise<any[]>;
+  probeTrackMetadata: (filePath: string) => Promise<any>;
   replayLoad: () => Promise<{ version: number; entries: any[] }>;
   replayAppend: (entry: any) => Promise<{ ok: boolean; count: number }>;
   replayFlush: (entries: any[]) => Promise<{ ok: boolean; count: number; entries?: any[] }>;

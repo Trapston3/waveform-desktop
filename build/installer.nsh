@@ -36,7 +36,9 @@ Var /GLOBAL RadioAlt
 Var /GLOBAL GithubBtn
 
 ; ---------------------------------------------------------------------------
-; SemVer Helper: CompareSemVer(verA, verB) -> pushes -1, 0, or 1
+; SemVer 2.0.0 Helper: CompareSemVer(verA, verB) -> pushes -1, 0, or 1
+; Supports major.minor.patch, dot-separated pre-release identifiers (-beta.1 < -beta.2 < -beta.10 < stable),
+; numeric vs alphanumeric precedence, and ignores +build metadata.
 ; ---------------------------------------------------------------------------
 Function CompareSemVer
   Exch $R1 ; verB
@@ -50,11 +52,22 @@ Function CompareSemVer
   Push $R7
   Push $R8
   Push $R9
+  Push $0
+  Push $1
+  Push $2
+  Push $3
+  Push $4
+  Push $5
+  Push $6
+  Push $7
+  Push $8
+  Push $9
 
-  ; Parse verA ($R0) -> $R2 (majA), $R3 (minA), $R4 (patA)
+  ; Parse verA ($R0) -> $R2 (majA), $R3 (minA), $R4 (patA), $2 (preA)
   StrCpy $R2 0
   StrCpy $R3 0
   StrCpy $R4 0
+  StrCpy $2 ""
   StrCpy $R8 0 ; char index
   StrCpy $R9 0 ; part index
   StrCpy $0 0  ; accum
@@ -77,6 +90,18 @@ Function CompareSemVer
       ${ElseIf} $R9 == 2
         StrCpy $R4 $0
       ${EndIf}
+      ${If} $1 == "-"
+        IntOp $R8 $R8 + 1
+        loopPreA:
+          StrCpy $1 $R0 1 $R8
+          ${If} $1 == ""
+          ${OrIf} $1 == "+"
+            Goto doneA
+          ${EndIf}
+          StrCpy $2 "$2$1"
+          IntOp $R8 $R8 + 1
+          Goto loopPreA
+      ${EndIf}
       Goto doneA
     ${EndIf}
     ${If} $1 == "."
@@ -84,13 +109,12 @@ Function CompareSemVer
         StrCpy $R2 $0
       ${ElseIf} $R9 == 1
         StrCpy $R3 $0
+      ${ElseIf} $R9 == 2
+        StrCpy $R4 $0
       ${EndIf}
       IntOp $R9 $R9 + 1
       StrCpy $0 0
-      ${If} $R9 > 2
-        Goto doneA
-      ${EndIf}
-    ${Else}
+    ${ElseIf} $R9 <= 2
       IntOp $0 $0 * 10
       IntOp $0 $0 + $1
     ${EndIf}
@@ -98,10 +122,11 @@ Function CompareSemVer
     Goto loopA
   doneA:
 
-  ; Parse verB ($R1) -> $R5 (majB), $R6 (minB), $R7 (patB)
+  ; Parse verB ($R1) -> $R5 (majB), $R6 (minB), $R7 (patB), $3 (preB)
   StrCpy $R5 0
   StrCpy $R6 0
   StrCpy $R7 0
+  StrCpy $3 ""
   StrCpy $R8 0
   StrCpy $R9 0
   StrCpy $0 0
@@ -124,6 +149,18 @@ Function CompareSemVer
       ${ElseIf} $R9 == 2
         StrCpy $R7 $0
       ${EndIf}
+      ${If} $1 == "-"
+        IntOp $R8 $R8 + 1
+        loopPreB:
+          StrCpy $1 $R1 1 $R8
+          ${If} $1 == ""
+          ${OrIf} $1 == "+"
+            Goto doneB
+          ${EndIf}
+          StrCpy $3 "$3$1"
+          IntOp $R8 $R8 + 1
+          Goto loopPreB
+      ${EndIf}
       Goto doneB
     ${EndIf}
     ${If} $1 == "."
@@ -131,13 +168,12 @@ Function CompareSemVer
         StrCpy $R5 $0
       ${ElseIf} $R9 == 1
         StrCpy $R6 $0
+      ${ElseIf} $R9 == 2
+        StrCpy $R7 $0
       ${EndIf}
       IntOp $R9 $R9 + 1
       StrCpy $0 0
-      ${If} $R9 > 2
-        Goto doneB
-      ${EndIf}
-    ${Else}
+    ${ElseIf} $R9 <= 2
       IntOp $0 $0 * 10
       IntOp $0 $0 + $1
     ${EndIf}
@@ -150,7 +186,182 @@ Function CompareSemVer
   cmpMin:
   IntCmp $R3 $R6 cmpPat lessCmp greaterCmp
   cmpPat:
-  IntCmp $R4 $R7 equalCmp lessCmp greaterCmp
+  IntCmp $R4 $R7 cmpPre lessCmp greaterCmp
+
+  ; Compare SemVer 2.0.0 pre-release identifiers ($2 = preA, $3 = preB)
+  cmpPre:
+    ${If} $2 == ""
+    ${AndIf} $3 == ""
+      Goto equalCmp
+    ${EndIf}
+    ${If} $2 == ""
+      Goto greaterCmp
+    ${EndIf}
+    ${If} $3 == ""
+      Goto lessCmp
+    ${EndIf}
+
+  loopPreTokens:
+    ${If} $2 == ""
+    ${AndIf} $3 == ""
+      Goto equalCmp
+    ${EndIf}
+    ${If} $2 == ""
+      Goto lessCmp
+    ${EndIf}
+    ${If} $3 == ""
+      Goto greaterCmp
+    ${EndIf}
+
+    ; Extract next dot-separated token from preA ($2) -> $4
+    StrCpy $4 ""
+    StrCpy $R8 0
+    tokALoop:
+      StrCpy $1 $2 1 $R8
+      ${If} $1 == ""
+        StrCpy $2 ""
+        Goto tokADone
+      ${EndIf}
+      ${If} $1 == "."
+        IntOp $R8 $R8 + 1
+        StrCpy $2 $2 "" $R8
+        Goto tokADone
+      ${EndIf}
+      StrCpy $4 "$4$1"
+      IntOp $R8 $R8 + 1
+      Goto tokALoop
+    tokADone:
+
+    ; Extract next dot-separated token from preB ($3) -> $5
+    StrCpy $5 ""
+    StrCpy $R8 0
+    tokBLoop:
+      StrCpy $1 $3 1 $R8
+      ${If} $1 == ""
+        StrCpy $3 ""
+        Goto tokBDone
+      ${EndIf}
+      ${If} $1 == "."
+        IntOp $R8 $R8 + 1
+        StrCpy $3 $3 "" $R8
+        Goto tokBDone
+      ${EndIf}
+      StrCpy $5 "$5$1"
+      IntOp $R8 $R8 + 1
+      Goto tokBLoop
+    tokBDone:
+
+    ; Case-sensitive exact match -> continue to next identifier
+    StrCmpS $4 $5 loopPreTokens
+
+    ; Check whether token A ($4) is purely numeric -> $6 (1/0)
+    StrCpy $6 1
+    ${If} $4 == ""
+      StrCpy $6 0
+    ${Else}
+      StrCpy $R8 0
+      isNumALoop:
+        StrCpy $1 $4 1 $R8
+        ${If} $1 == ""
+          Goto isNumADone
+        ${EndIf}
+        ${If} $1 != "0"
+        ${AndIf} $1 != "1"
+        ${AndIf} $1 != "2"
+        ${AndIf} $1 != "3"
+        ${AndIf} $1 != "4"
+        ${AndIf} $1 != "5"
+        ${AndIf} $1 != "6"
+        ${AndIf} $1 != "7"
+        ${AndIf} $1 != "8"
+        ${AndIf} $1 != "9"
+          StrCpy $6 0
+          Goto isNumADone
+        ${EndIf}
+        IntOp $R8 $R8 + 1
+        Goto isNumALoop
+      isNumADone:
+    ${EndIf}
+
+    ; Check whether token B ($5) is purely numeric -> $7 (1/0)
+    StrCpy $7 1
+    ${If} $5 == ""
+      StrCpy $7 0
+    ${Else}
+      StrCpy $R8 0
+      isNumBLoop:
+        StrCpy $1 $5 1 $R8
+        ${If} $1 == ""
+          Goto isNumBDone
+        ${EndIf}
+        ${If} $1 != "0"
+        ${AndIf} $1 != "1"
+        ${AndIf} $1 != "2"
+        ${AndIf} $1 != "3"
+        ${AndIf} $1 != "4"
+        ${AndIf} $1 != "5"
+        ${AndIf} $1 != "6"
+        ${AndIf} $1 != "7"
+        ${AndIf} $1 != "8"
+        ${AndIf} $1 != "9"
+          StrCpy $7 0
+          Goto isNumBDone
+        ${EndIf}
+        IntOp $R8 $R8 + 1
+        Goto isNumBLoop
+      isNumBDone:
+    ${EndIf}
+
+    ; SemVer 2.0.0 §11.4: numeric vs numeric -> integer compare; numeric < non-numeric
+    ${If} $6 == 1
+    ${AndIf} $7 == 1
+      IntCmp $4 $5 loopPreTokens lessCmp greaterCmp
+    ${EndIf}
+    ${If} $6 == 1
+      Goto lessCmp
+    ${EndIf}
+    ${If} $7 == 1
+      Goto greaterCmp
+    ${EndIf}
+
+    ; Both non-numeric: ASCII lexical sort order ("-" < "0"-"9" < "A"-"Z" < "a"-"z")
+    StrCpy $R8 0
+    StrCpy $0 "-0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+    lexCmpLoop:
+      StrCpy $8 $4 1 $R8
+      StrCpy $9 $5 1 $R8
+      ${If} $8 == ""
+      ${AndIf} $9 == ""
+        Goto loopPreTokens
+      ${EndIf}
+      ${If} $8 == ""
+        Goto lessCmp
+      ${EndIf}
+      ${If} $9 == ""
+        Goto greaterCmp
+      ${EndIf}
+      StrCmpS $8 $9 lexNextChar
+      StrCpy $R2 99
+      StrCpy $R3 99
+      StrCpy $R9 0
+      rankLoop:
+        StrCpy $1 $0 1 $R9
+        ${If} $1 == ""
+          Goto rankDone
+        ${EndIf}
+        StrCmpS $1 $8 0 rankNotA
+          StrCpy $R2 $R9
+        rankNotA:
+        StrCmpS $1 $9 0 rankNotB
+          StrCpy $R3 $R9
+        rankNotB:
+        IntOp $R9 $R9 + 1
+        Goto rankLoop
+      rankDone:
+      IntCmp $R2 $R3 lexNextChar lessCmp greaterCmp
+      lexNextChar:
+      IntOp $R8 $R8 + 1
+      Goto lexCmpLoop
 
   lessCmp:
     StrCpy $R0 "-1"
@@ -162,6 +373,16 @@ Function CompareSemVer
     StrCpy $R0 "0"
 
   cmpDone:
+  Pop $9
+  Pop $8
+  Pop $7
+  Pop $6
+  Pop $5
+  Pop $4
+  Pop $3
+  Pop $2
+  Pop $1
+  Pop $0
   Pop $R9
   Pop $R8
   Pop $R7

@@ -325,8 +325,9 @@ test('synthesizeLyricsWords produces monotonic timings summing to line duration 
 
 test('SyncEngine handles monotonic extrapolation, offset clamping, seek snaps, and >12s instrumental fade', () => {
   const engine = new SyncEngine();
-  assert.equal(clampOffsetMs(5000), 2000);
-  assert.equal(clampOffsetMs(-9999), -2000);
+  assert.equal(clampOffsetMs(5000), 5000);
+  assert.equal(clampOffsetMs(75000), 60000);
+  assert.equal(clampOffsetMs(-99999), -60000);
 
   const lyrics = {
     providerName: 'Test',

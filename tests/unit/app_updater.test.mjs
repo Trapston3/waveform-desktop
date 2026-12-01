@@ -96,6 +96,7 @@ const React = (await import('react')).default;
 const { renderToStaticMarkup } = await import('react-dom/server');
 const {
   compareSemVer,
+  isPrereleaseVersion,
   parseSha256Sums,
   selectReleaseAssets,
   parseInstallManifest,
@@ -233,7 +234,7 @@ describe('One-Click In-App Updater & Persistent Cold-Boot Reminder', () => {
 
     assert.equal(
       requestedUrls[0],
-      'https://api.github.com/repos/Trapston3/waveform-desktop/releases/latest'
+      'https://api.github.com/repos/Trapston3/waveform-desktop/releases?per_page=20'
     );
     assert.equal(requestedHeaders[0]['User-Agent'], 'WaveForm-Desktop/1.2.0');
     assert.equal(controller.getState().status, 'idle');
@@ -320,23 +321,25 @@ describe('One-Click In-App Updater & Persistent Cold-Boot Reminder', () => {
         }
       },
       fetchFn: async (url) => {
-        if (url.endsWith('/releases/latest')) {
-          return makeJsonResponse({
-            tag_name: 'v1.3.0',
-            name: 'WaveForm 1.3.0',
-            assets: [
-              {
-                name: 'WaveForm-Setup-1.3.0.exe',
-                browser_download_url: 'https://downloads.example.com/WaveForm-Setup-1.3.0.exe',
-                size: 2048,
-              },
-              {
-                name: 'SHA256SUMS.txt',
-                browser_download_url: 'https://downloads.example.com/SHA256SUMS.txt',
-                size: 90,
-              },
-            ],
-          });
+        if (url.includes('/releases?per_page=20')) {
+          return makeJsonResponse([
+            {
+              tag_name: 'v1.3.0',
+              name: 'WaveForm 1.3.0',
+              assets: [
+                {
+                  name: 'WaveForm-Setup-1.3.0.exe',
+                  browser_download_url: 'https://downloads.example.com/WaveForm-Setup-1.3.0.exe',
+                  size: 2048,
+                },
+                {
+                  name: 'SHA256SUMS.txt',
+                  browser_download_url: 'https://downloads.example.com/SHA256SUMS.txt',
+                  size: 90,
+                },
+              ],
+            },
+          ]);
         }
         if (url.endsWith('WaveForm-Setup-1.3.0.exe')) {
           return makeChunkedBinaryResponse([chunkA, chunkB], 115);
@@ -393,23 +396,25 @@ describe('One-Click In-App Updater & Persistent Cold-Boot Reminder', () => {
       },
       onStateChange: (s) => statuses.push(s.status),
       fetchFn: async (url) => {
-        if (url.endsWith('/releases/latest')) {
-          return makeJsonResponse({
-            tag_name: 'v1.4.0',
-            name: 'WaveForm 1.4.0',
-            assets: [
-              {
-                name: 'WaveForm-Setup-1.4.0.exe',
-                browser_download_url: 'https://downloads.example.com/WaveForm-Setup-1.4.0.exe',
-                size: payload.byteLength,
-              },
-              {
-                name: 'SHA256SUMS.txt',
-                browser_download_url: 'https://downloads.example.com/SHA256SUMS.txt',
-                size: 90,
-              },
-            ],
-          });
+        if (url.includes('/releases?per_page=20')) {
+          return makeJsonResponse([
+            {
+              tag_name: 'v1.4.0',
+              name: 'WaveForm 1.4.0',
+              assets: [
+                {
+                  name: 'WaveForm-Setup-1.4.0.exe',
+                  browser_download_url: 'https://downloads.example.com/WaveForm-Setup-1.4.0.exe',
+                  size: payload.byteLength,
+                },
+                {
+                  name: 'SHA256SUMS.txt',
+                  browser_download_url: 'https://downloads.example.com/SHA256SUMS.txt',
+                  size: 90,
+                },
+              ],
+            },
+          ]);
         }
         if (url.endsWith('WaveForm-Setup-1.4.0.exe')) {
           return makeChunkedBinaryResponse([payload]);
@@ -755,18 +760,20 @@ describe('One-Click In-App Updater & Persistent Cold-Boot Reminder', () => {
       pid: 9999,
       quitDelayMs: 5,
       fetchFn: async (url) => {
-        if (url.includes('releases/latest')) {
-          return makeJsonResponse({
-            tag_name: 'v1.3.1',
-            name: 'WaveForm v1.3.1',
-            body: 'Delta release test',
-            assets: [
-              { name: 'WaveForm-Setup-1.3.1.exe', browser_download_url: 'https://example.com/setup.exe', size: 90_000_000 },
-              { name: 'WaveForm-AppPatch-1.3.1.zip', browser_download_url: 'https://example.com/patch.zip', size: patchZipBytes.byteLength },
-              { name: 'install-manifest.tsv', browser_download_url: 'https://example.com/install-manifest.tsv', size: remoteTsvResourcesOnly.length },
-              { name: 'SHA256SUMS.txt', browser_download_url: 'https://example.com/SHA256SUMS.txt', size: sums.length },
-            ],
-          });
+        if (url.includes('/releases?per_page=20')) {
+          return makeJsonResponse([
+            {
+              tag_name: 'v1.3.1',
+              name: 'WaveForm v1.3.1',
+              body: 'Delta release test',
+              assets: [
+                { name: 'WaveForm-Setup-1.3.1.exe', browser_download_url: 'https://example.com/setup.exe', size: 90_000_000 },
+                { name: 'WaveForm-AppPatch-1.3.1.zip', browser_download_url: 'https://example.com/patch.zip', size: patchZipBytes.byteLength },
+                { name: 'install-manifest.tsv', browser_download_url: 'https://example.com/install-manifest.tsv', size: remoteTsvResourcesOnly.length },
+                { name: 'SHA256SUMS.txt', browser_download_url: 'https://example.com/SHA256SUMS.txt', size: sums.length },
+              ],
+            },
+          ]);
         }
         if (url.endsWith('install-manifest.tsv')) return new Response(remoteTsvResourcesOnly, { status: 200 });
         if (url.endsWith('patch.zip')) return makeChunkedBinaryResponse([patchZipBytes]);
@@ -815,15 +822,17 @@ describe('One-Click In-App Updater & Persistent Cold-Boot Reminder', () => {
       installDir,
       quitDelayMs: 5,
       fetchFn: async (url) => {
-        if (url.includes('releases/latest')) {
-          return makeJsonResponse({
-            tag_name: 'v1.3.1',
-            assets: [
-              { name: 'WaveForm-AppPatch-1.3.1.zip', browser_download_url: 'https://example.com/patch.zip', size: patchZipBytes.byteLength },
-              { name: 'install-manifest.tsv', browser_download_url: 'https://example.com/install-manifest.tsv', size: remoteTsvResourcesOnly.length },
-              { name: 'SHA256SUMS.txt', browser_download_url: 'https://example.com/SHA256SUMS.txt', size: sums.length },
-            ],
-          });
+        if (url.includes('/releases?per_page=20')) {
+          return makeJsonResponse([
+            {
+              tag_name: 'v1.3.1',
+              assets: [
+                { name: 'WaveForm-AppPatch-1.3.1.zip', browser_download_url: 'https://example.com/patch.zip', size: patchZipBytes.byteLength },
+                { name: 'install-manifest.tsv', browser_download_url: 'https://example.com/install-manifest.tsv', size: remoteTsvResourcesOnly.length },
+                { name: 'SHA256SUMS.txt', browser_download_url: 'https://example.com/SHA256SUMS.txt', size: sums.length },
+              ],
+            },
+          ]);
         }
         if (url.endsWith('install-manifest.tsv')) return new Response(remoteTsvResourcesOnly, { status: 200 });
         if (url.endsWith('patch.zip')) return makeChunkedBinaryResponse([patchZipBytes]);
@@ -953,5 +962,113 @@ describe('One-Click In-App Updater & Persistent Cold-Boot Reminder', () => {
     assert.equal(completed, true, 'Detached cmd start powershell patcher must write [COMPLETE] to updater.log');
     assert.equal(JSON.parse(fs.readFileSync(path.join(installDir2, 'resources', 'app-version.json'), 'utf-8')).version, '1.3.7');
     assert.deepEqual(fs.readFileSync(path.join(installDir2, 'resources', 'app.asar')), newAsar2);
+  });
+
+  test('SemVer 2.0.0 pre-release ordering and beta update channel gating work accurately', async () => {
+    assert.equal(isPrereleaseVersion('1.4.0-beta.1'), true);
+    assert.equal(isPrereleaseVersion('1.4.0'), false);
+    assert.equal(compareSemVer('1.4.0-beta.1', '1.4.0-beta.2'), -1);
+    assert.equal(compareSemVer('1.4.0-beta.2', '1.4.0-beta.10'), -1);
+    assert.equal(compareSemVer('1.4.0-beta.10', '1.4.0'), -1);
+    assert.equal(compareSemVer('1.4.0', '1.4.0-beta.10'), 1);
+
+    const releaseList = [
+      {
+        tag_name: 'v1.4.0-beta.1',
+        name: 'WaveForm v1.4.0-beta.1',
+        prerelease: true,
+        assets: [
+          { name: 'WaveForm-Setup-1.4.0-beta.1.exe', browser_download_url: 'https://example.com/setup-beta1.exe', size: 1024 },
+          { name: 'SHA256SUMS.txt', browser_download_url: 'https://example.com/SHA256SUMS.txt', size: 80 },
+        ],
+      },
+      {
+        tag_name: 'v1.3.9',
+        name: 'WaveForm v1.3.9',
+        prerelease: false,
+        assets: [
+          { name: 'WaveForm-Setup-1.3.9.exe', browser_download_url: 'https://example.com/setup-139.exe', size: 1024 },
+          { name: 'SHA256SUMS.txt', browser_download_url: 'https://example.com/SHA256SUMS.txt', size: 80 },
+        ],
+      },
+    ];
+
+    // Stable user with beta opt-in disabled stays on 1.3.9
+    const stableCtrl = createAppUpdaterController({
+      currentVersion: '1.3.9',
+      tempDir: tempRoot,
+      includeBetaUpdates: false,
+      fetchFn: async () => makeJsonResponse(releaseList),
+    });
+    const stableState = await stableCtrl.checkForUpdates(true);
+    assert.equal(stableState.status, 'up-to-date');
+
+    // Stable user who opts in to beta channel discovers v1.4.0-beta.1
+    const optedIn = await stableCtrl.checkForUpdates({ manual: true, includeBetaUpdates: true });
+    assert.equal(optedIn.status, 'available');
+    assert.equal(optedIn.latestVersion, '1.4.0-beta.1');
+    assert.equal(optedIn.isPrerelease, true);
+
+    // Pre-release build automatically enables beta channel and accepts newer beta.2
+    const betaCtrl = createAppUpdaterController({
+      currentVersion: '1.4.0-beta.1',
+      tempDir: tempRoot,
+      fetchFn: async () =>
+        makeJsonResponse([
+          {
+            tag_name: 'v1.4.0-beta.2',
+            prerelease: true,
+            assets: [
+              { name: 'WaveForm-Setup-1.4.0-beta.2.exe', browser_download_url: 'https://example.com/setup-beta2.exe', size: 1024 },
+            ],
+          },
+          ...releaseList,
+        ]),
+    });
+    const betaState = await betaCtrl.checkForUpdates(true);
+    assert.equal(betaState.status, 'available');
+    assert.equal(betaState.latestVersion, '1.4.0-beta.2');
+    assert.equal(betaState.includeBetaUpdates, true);
+  });
+
+  test('acknowledgeUpdatedToast clears updatedFromVersion so Check for Updates does not re-trigger the updated toast', async () => {
+    const ctrl = createAppUpdaterController({
+      currentVersion: '1.4.0-beta.1',
+      updatedFromVersion: '1.3.9',
+      tempDir: tempRoot,
+      fetchFn: async () =>
+        makeJsonResponse([
+          {
+            tag_name: 'v1.4.0-beta.1',
+            prerelease: true,
+            assets: [
+              { name: 'WaveForm-Setup-1.4.0-beta.1.exe', browser_download_url: 'https://example.com/setup-beta1.exe', size: 1024 },
+            ],
+          },
+        ]),
+    });
+
+    assert.equal(ctrl.getState().updatedFromVersion, '1.3.9');
+    const acked = ctrl.acknowledgeUpdatedToast();
+    assert.equal(acked.updatedFromVersion, null);
+
+    const afterManualCheck = await ctrl.checkForUpdates(true);
+    assert.equal(afterManualCheck.updatedFromVersion, null);
+    assert.equal(afterManualCheck.status, 'up-to-date');
+
+    // UI store acknowledgeUpdatedToast clears toast and hides UpdatedBanner on re-renders
+    _resetUpdateStoreForTests();
+    useUpdateStore.setState({
+      state: {
+        ...useUpdateStore.getState().state,
+        status: 'up-to-date',
+        currentVersion: '1.4.0-beta.1',
+        updatedFromVersion: '1.3.9',
+      },
+    });
+    assert.ok(renderToStaticMarkup(React.createElement(UpdatePromptModal)).includes('Updated to v1.4.0-beta.1'));
+    useUpdateStore.getState().dismissUpdatedToast();
+    assert.equal(useUpdateStore.getState().state.updatedFromVersion, null);
+    assert.equal(renderToStaticMarkup(React.createElement(UpdatePromptModal)).includes('Updated to v'), false);
   });
 });

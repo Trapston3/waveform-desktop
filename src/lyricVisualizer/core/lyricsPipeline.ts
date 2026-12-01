@@ -3,9 +3,100 @@ import {
   isBlankOrInstrumentalLineText,
   parseLrc,
 } from './lrcParser';
-import type { ILyricsProvider, LyricLine, Lyrics, LyricWord, TrackInfo } from './models';
+import type {
+  ILyricsProvider,
+  LyricLine,
+  Lyrics,
+  LyricsScriptMode,
+  LyricWord,
+  TrackInfo,
+} from './models';
 import { synthesizeLyricsWords } from './wordSynthesizer';
-import { hasNonLatinScript, mapRomanizedWords, transliterateToLatin } from '../../utils/transliterate';
+import {
+  hasNonLatinScript,
+  mapRomanizedWords,
+  translateLinesToEnglish,
+  transliterateToLatin,
+  type TranslateLinesOptions,
+} from '../../utils/transliterate';
+
+export type NormalizedLyricsScriptMode = 'original' | 'romanized' | 'english';
+
+export function normalizeLyricsScriptMode(
+  mode?: LyricsScriptMode | string | null
+): NormalizedLyricsScriptMode {
+  if (mode === 'english' || mode === 'original_translation') {
+    return 'english';
+  }
+  if (mode === 'romanized' || mode === 'romanized_translation') {
+    return 'romanized';
+  }
+  return 'original';
+}
+
+export function selectLyricLineText(
+  line: LyricLine,
+  mode?: LyricsScriptMode | string | null
+): string {
+  const normalized = normalizeLyricsScriptMode(mode);
+  if (normalized === 'english') {
+    const trans = typeof line.translatedText === 'string' ? line.translatedText.trim() : '';
+    return trans.length > 0 ? trans : line.text;
+  }
+  if (normalized === 'romanized') {
+    const rom = typeof line.romanizedText === 'string' ? line.romanizedText.trim() : '';
+    return rom.length > 0 ? rom : line.text;
+  }
+  return line.text;
+}
+
+export async function enrichLyricsTranslation(
+  lyrics: Lyrics,
+  options: TranslateLinesOptions = {}
+): Promise<Lyrics> {
+  if (!lyrics || !Array.isArray(lyrics.lines) || lyrics.lines.length === 0) {
+    return lyrics;
+  }
+
+  const targetIndices: number[] = [];
+  const sourceTexts: string[] = [];
+
+  for (let i = 0; i < lyrics.lines.length; i++) {
+    const line = lyrics.lines[i];
+    const existingTrans = typeof line.translatedText === 'string' ? line.translatedText.trim() : '';
+    const text = (line.text || '').trim();
+    if (!text || existingTrans || isBlankOrInstrumentalLineText(text)) continue;
+    if (/^(source|written by|lyrics licensed by|provided by):/i.test(text)) continue;
+    targetIndices.push(i);
+    sourceTexts.push(text);
+  }
+
+  if (targetIndices.length === 0) {
+    return lyrics;
+  }
+
+  try {
+    const translated = await translateLinesToEnglish(sourceTexts, options);
+    let changed = false;
+    const nextLines = lyrics.lines.slice();
+
+    for (let k = 0; k < targetIndices.length; k++) {
+      const idx = targetIndices[k];
+      const orig = sourceTexts[k];
+      const tr = (translated[k] || '').trim();
+      if (!tr || tr.toLowerCase() === orig.toLowerCase()) continue;
+      nextLines[idx] = {
+        ...nextLines[idx],
+        translatedText: tr,
+      };
+      changed = true;
+    }
+
+    return changed ? { ...lyrics, lines: nextLines } : lyrics;
+  } catch {
+    return lyrics;
+  }
+}
 
 export function enrichLyricsRomanization(lyrics: Lyrics): Lyrics {
   let changed = false;
@@ -132,15 +223,22 @@ export class EmbeddedTrackLyricsProvider implements ILyricsProvider {
               }))
             : undefined;
 
+        const compatLine = line as typeof line & {
+          romanization?: string;
+          translation?: string;
+        };
+        const resolvedRom = (line.romanizedText || compatLine.romanization || '').trim();
+        const resolvedTrans = (line.translatedText || compatLine.translation || '').trim();
+
         rawMapped.push({
           startSeconds,
           endSeconds,
           text: line.text,
           words,
           isSynthesizedWords: false,
-          ...(line.romanizedText ? { romanizedText: line.romanizedText } : {}),
+          ...(resolvedRom ? { romanizedText: resolvedRom } : {}),
           ...(romanizedWords ? { romanizedWords } : {}),
-          ...(line.translatedText ? { translatedText: line.translatedText } : {}),
+          ...(resolvedTrans ? { translatedText: resolvedTrans } : {}),
         });
       }
 
@@ -233,11 +331,15 @@ export interface LyricsPipelineOptions {
   readonly providers?: readonly ILyricsProvider[];
   readonly cache?: LyricsCacheAdapter;
   readonly enableLrclibFallback?: boolean;
+  readonly enableEnglishTranslation?: boolean;
+  readonly translationOptions?: TranslateLinesOptions;
 }
 
 export class LyricsPipeline {
   private readonly providers: ILyricsProvider[];
   private cache: LyricsCacheAdapter | undefined;
+  private readonly enableEnglishTranslation: boolean;
+  private readonly translationOptions: TranslateLinesOptions | undefined;
 
   constructor(options: LyricsPipelineOptions = {}) {
     if (options.providers) {
@@ -249,6 +351,8 @@ export class LyricsPipeline {
       }
     }
     this.cache = options.cache;
+    this.enableEnglishTranslation = Boolean(options.enableEnglishTranslation);
+    this.translationOptions = options.translationOptions;
   }
 
   setCacheAdapter(cache: LyricsCacheAdapter | undefined): void {
@@ -267,6 +371,16 @@ export class LyricsPipeline {
     return this.providers;
   }
 
+  async translateLyricsAsync(
+    lyrics: Lyrics,
+    options?: TranslateLinesOptions
+  ): Promise<Lyrics> {
+    return enrichLyricsTranslation(lyrics, {
+      ...this.translationOptions,
+      ...options,
+    });
+  }
+
   async resolveLyricsAsync(track: TrackInfo | null, signal?: AbortSignal): Promise<Lyrics | null> {
     if (!track || signal?.aborted) return null;
 
@@ -277,8 +391,11 @@ export class LyricsPipeline {
         const cached = await this.cache.getCachedLyrics(cacheKey);
         if (signal?.aborted) return null;
         if (cached && cached.lines.length > 0) {
-          const normalized = this.ensureWordTimings(cached);
+          let normalized = this.ensureWordTimings(cached);
           if (normalized.lines.length > 0) {
+            if (this.enableEnglishTranslation) {
+              normalized = await this.translateLyricsAsync(normalized, { signal });
+            }
             return normalized;
           }
         }
@@ -293,8 +410,11 @@ export class LyricsPipeline {
         const raw = await provider.getLyricsAsync(track, signal);
         if (signal?.aborted) return null;
         if (raw && raw.lines.length > 0) {
-          const normalized = this.ensureWordTimings(raw);
+          let normalized = this.ensureWordTimings(raw);
           if (normalized.lines.length > 0) {
+            if (this.enableEnglishTranslation) {
+              normalized = await this.translateLyricsAsync(normalized, { signal });
+            }
             if (this.cache) {
               try {
                 await this.cache.setCachedLyrics(cacheKey, normalized);

@@ -98,6 +98,7 @@ export const ClipExportModal: React.FC<ClipExportModalProps> = ({
 
   const exporterRef = useRef<LyricClipExporter | null>(null);
   const resultUrlRef = useRef<string | null>(null);
+  const isMountedRef = useRef(true);
 
   // Sync default start point whenever modal opens
   useEffect(() => {
@@ -115,7 +116,9 @@ export const ClipExportModal: React.FC<ClipExportModalProps> = ({
 
   // Revoke object URLs & cancel active recording on close/unmount
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
       exporterRef.current?.cancel();
       exporterRef.current = null;
       if (resultUrlRef.current && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
@@ -169,8 +172,13 @@ export const ClipExportModal: React.FC<ClipExportModalProps> = ({
     setSaveMessage(null);
     revokePreviousResult();
 
+    const startSec = Math.max(0, Math.min(maxDurationSec, customStartSec));
     if (onSeekTo) {
-      onSeekTo(Math.max(0, Math.min(maxDurationSec, customStartSec)));
+      onSeekTo(startSec);
+      if (customStartSec > 0) {
+        await new Promise((r) => setTimeout(r, 90));
+        if (!isMountedRef.current) return;
+      }
     }
 
     const exporter = new LyricClipExporter({

@@ -648,6 +648,41 @@ export interface PartyClientCallbacks {
   onStatusChange?: (status: PartyConnectionStatus) => void;
 }
 
+export const PARTY_REACTION_MAX_PER_WINDOW = 5;
+export const PARTY_REACTION_WINDOW_MS = 3000;
+
+export class ReactionRateLimiter {
+  private windows = new Map<string, number[]>();
+  private readonly maxPerWindow: number;
+  private readonly windowMs: number;
+
+  constructor(
+    maxPerWindow = PARTY_REACTION_MAX_PER_WINDOW,
+    windowMs = PARTY_REACTION_WINDOW_MS
+  ) {
+    this.maxPerWindow = maxPerWindow;
+    this.windowMs = windowMs;
+  }
+
+  public allow(key = 'self', nowMs = Date.now()): boolean {
+    const k = String(key || 'self');
+    const cutoff = nowMs - this.windowMs;
+    const prev = this.windows.get(k);
+    const active = prev ? prev.filter((ts) => ts > cutoff) : [];
+    if (active.length >= this.maxPerWindow) {
+      this.windows.set(k, active);
+      return false;
+    }
+    active.push(nowMs);
+    this.windows.set(k, active);
+    return true;
+  }
+
+  public clear(): void {
+    this.windows.clear();
+  }
+}
+
 export class PartySyncClient {
   public ws: WebSocket | null = null;
   private partyCode: string | null = null;
@@ -661,6 +696,7 @@ export class PartySyncClient {
   private shouldReconnect = false;
   private manualDisconnect = false;
   private lastConnectArgs: { partyCode: string; token: string; serverUrl: string; memberName?: string } | null = null;
+  private outboundReactionLimiter = new ReactionRateLimiter();
 
   // Internet Room transport (MQTT-over-WS + WebRTC P2P DataChannel)
   private mqttClient: MqttWsClient | null = null;
@@ -783,13 +819,14 @@ export class PartySyncClient {
     const cleanServer = serverUrl.trim().replace(/\/+$/, '');
     const sep = cleanServer.includes('?') ? '&' : '?';
     const nameParam = memberName ? `&name=${encodeURIComponent(memberName)}` : '';
+    const memberIdParam = this.memberId ? `&memberId=${encodeURIComponent(this.memberId)}` : '';
     if (/\/ws\/parties\//i.test(cleanServer)) {
       if (cleanServer.includes('token=')) {
-        return `${cleanServer}${nameParam}`;
+        return `${cleanServer}${nameParam}${memberIdParam}`;
       }
-      return `${cleanServer}${sep}token=${encodeURIComponent(token)}${nameParam}`;
+      return `${cleanServer}${sep}token=${encodeURIComponent(token)}${nameParam}${memberIdParam}`;
     }
-    return `${cleanServer}/ws/parties/${encodeURIComponent(partyCode)}?token=${encodeURIComponent(token)}${nameParam}`;
+    return `${cleanServer}/ws/parties/${encodeURIComponent(partyCode)}?token=${encodeURIComponent(token)}${nameParam}${memberIdParam}`;
   }
 
   private connectOnce(
@@ -936,6 +973,9 @@ export class PartySyncClient {
     }
     this.internetSendHook = null;
     this.seenMessageIds.clear();
+    this.outboundReactionLimiter.clear();
+    this.memberId = null;
+    this.isHost = false;
     this.lastAlignedSeq = -1;
     this.currentSeq = 0;
     this.driftController.reset();
@@ -969,24 +1009,45 @@ export class PartySyncClient {
     if (!frame || typeof frame !== 'object') return;
 
     switch (frame.type) {
-      case 'welcome':
-        this.memberId = frame.you?.memberId || null;
+      case 'welcome': {
+        this.memberId = frame.you?.memberId || this.memberId || null;
         this.isHost = Boolean(frame.you?.isHost);
+        this.lastAlignedSeq = -1;
         if (frame.controlMode) {
           this.onControlModeChanged?.(frame.controlMode);
         } else if (frame.party?.controlMode) {
           this.onControlModeChanged?.(frame.party.controlMode);
         }
         if (frame.party) {
-          this.onSnapshotUpdated?.(frame.party);
-          if (Array.isArray(frame.party.members)) {
-            this.onMembersUpdated?.(frame.party.members);
+          const rawQueue = frame.party.queue;
+          const hydratedQueue: PartyQueue | undefined = rawQueue
+            ? {
+                currentIndex: typeof rawQueue.currentIndex === 'number' ? rawQueue.currentIndex : 0,
+                tracks: Array.isArray(rawQueue.tracks)
+                  ? rawQueue.tracks.map((t: PartyTrack) => {
+                      const upvotedBy = Array.isArray(t.upvotedBy) ? [...t.upvotedBy] : [];
+                      const upvotes =
+                        upvotedBy.length > 0 || typeof t.upvotes !== 'number'
+                          ? upvotedBy.length
+                          : Math.max(0, Math.round(t.upvotes));
+                      return { ...t, upvotedBy, upvotes };
+                    })
+                  : [],
+              }
+            : undefined;
+          const hydratedParty: PartySnapshot = hydratedQueue
+            ? { ...frame.party, queue: hydratedQueue }
+            : frame.party;
+          this.onSnapshotUpdated?.(hydratedParty);
+          if (Array.isArray(hydratedParty.members)) {
+            this.onMembersUpdated?.(hydratedParty.members);
           }
-          if (frame.party.queue) {
-            this.onQueueUpdated?.(frame.party.queue);
+          if (hydratedQueue) {
+            this.onQueueUpdated?.(hydratedQueue);
           }
         }
         break;
+      }
 
       case 'pong': {
         if (typeof frame.clientMs !== 'number' || typeof frame.serverMs !== 'number') break;
@@ -1169,15 +1230,19 @@ export class PartySyncClient {
     });
   }
 
-  public publishReaction(emoji: string, senderName?: string): void {
+  public publishReaction(emoji: string, senderName?: string, nowMs = Date.now()): boolean {
     const clean = emoji.trim().slice(0, 16);
-    if (!clean) return;
+    if (!clean) return false;
+    if (!this.outboundReactionLimiter.allow('self', nowMs)) {
+      return false;
+    }
     this.sendRawFrame({
       type: 'reaction',
       id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
       senderName,
       emoji: clean,
     });
+    return true;
   }
 
   private sendControl(action: PartyControlMessage['action'], payload: object): void {
@@ -1314,6 +1379,8 @@ class InternetPartyCoordinator {
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private reconnecting = false;
   private disposed = false;
+  private hostId = '';
+  private inboundReactionLimiter = new ReactionRateLimiter();
 
   constructor(
     client: PartySyncClient,
@@ -1492,10 +1559,12 @@ class InternetPartyCoordinator {
     }
     for (const t of this.iceFallbackTimers.values()) clearTimeout(t);
     this.iceFallbackTimers.clear();
+    this.inboundReactionLimiter.clear();
     if (this.mqtt.isConnected()) {
       this.mqtt.publish(`${this.topicPrefix}/control`, {
         type: 'leave',
         memberId: this.memberId,
+        isHost: this.isHost,
       });
     }
     this.client.setInternetSendHook(null);
@@ -1688,6 +1757,8 @@ class InternetPartyCoordinator {
       case 'reaction': {
         const emoji = typeof msg.emoji === 'string' ? msg.emoji.trim().slice(0, 16) : '';
         if (!emoji) return;
+        const senderKey = msg.senderId || 'guest';
+        if (!this.inboundReactionLimiter.allow(senderKey)) return;
         const rxFrame = {
           type: 'reaction',
           reaction: {
@@ -1708,17 +1779,41 @@ class InternetPartyCoordinator {
   private handleGuestBroadcast(msg: any): void {
     if (msg.targetId && msg.targetId !== this.memberId) return;
 
-    if (msg.type === 'welcome' && this.welcomeResolver) {
-      const resolve = this.welcomeResolver;
-      this.welcomeResolver = null;
+    if (msg.type === 'welcome') {
+      if (typeof msg.party?.hostId === 'string' && msg.party.hostId) {
+        this.hostId = msg.party.hostId;
+      }
       this.client.handleFrame(msg);
-      resolve(true);
-      // Kick off NTP sync immediately
+      if (this.welcomeResolver) {
+        const resolve = this.welcomeResolver;
+        this.welcomeResolver = null;
+        resolve(true);
+      }
+      // Kick off NTP sync immediately (initial join & reconnects)
       this.mqtt.publish(`${this.topicPrefix}/control`, {
         type: 'ping',
         senderId: this.memberId,
         clientMs: Date.now(),
       });
+      return;
+    }
+
+    if (
+      msg.type === 'leave' &&
+      (msg.isHost || (this.hostId && msg.memberId === this.hostId))
+    ) {
+      usePartyStore.setState({
+        status: 'disconnected',
+        error: 'Host disconnected — continuing local playback',
+        syncZone: 'locked',
+        syncPlaybackRate: 1.0,
+        driftMs: 0,
+      });
+      try {
+        usePlayerStore.getState().setPlaybackRate(1.0);
+      } catch {
+        // Ignore in headless tests
+      }
       return;
     }
 
@@ -2129,6 +2224,22 @@ function createClientWithStoreBindings(): PartySyncClient {
       }
     },
     onStatusChange: (status) => {
+      if (status === 'disconnected' || status === 'reconnecting') {
+        usePartyStore.setState({
+          status,
+          syncZone: 'locked',
+          syncPlaybackRate: 1.0,
+          driftMs: 0,
+          clockOffsetMs: client.getClockOffsetMs(),
+          isClockSynced: client.getIsClockSynced(),
+        });
+        try {
+          usePlayerStore.getState().setPlaybackRate(1.0);
+        } catch {
+          // Ignore in headless tests
+        }
+        return;
+      }
       usePartyStore.setState({
         status,
         clockOffsetMs: client.getClockOffsetMs(),

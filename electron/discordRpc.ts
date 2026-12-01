@@ -18,6 +18,8 @@ export type DiscordDisplayFormat =
   | 'artist'
   | 'waveform';
 
+export type DiscordPresenceMode = 'playing' | 'paused' | 'browsing' | 'idle';
+
 export type DiscordConnectionState = 'DISCONNECTED' | 'CONNECTING' | 'CONNECTED';
 
 export interface DiscordRpcConfig {
@@ -32,6 +34,8 @@ export interface DiscordRpcConfig {
 }
 
 export interface DiscordPlaybackInput {
+  presenceMode?: DiscordPresenceMode;
+  browsingText?: string | null;
   videoId?: string;
   title?: string;
   artist?: string;
@@ -58,9 +62,9 @@ export interface DiscordActivityPayload {
   timestamps?: { start: number; end: number };
   assets: {
     large_image: string;
-    large_text: string;
-    small_image: string;
-    small_text: string;
+    large_text?: string;
+    small_image?: string;
+    small_text?: string;
   };
   buttons?: Array<{ label: string; url: string }>;
   instance: false;
@@ -245,6 +249,64 @@ export function getStatusDisplayTypeValue(
   return 2;
 }
 
+export function formatDiscordTimestamp(ms: number): string {
+  const seconds = Math.floor(Math.max(0, Number.isFinite(ms) ? ms : 0) / 1000);
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  const s = seconds % 60;
+  return h
+    ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+    : `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+export function formatDiscordPausedBar(
+  positionMs: number,
+  durationMs: number,
+  width = 8
+): string {
+  const pos = Math.max(0, Number.isFinite(positionMs) ? positionMs : 0);
+  if (!(durationMs > 0)) {
+    return `⏸ Paused · ${formatDiscordTimestamp(pos)}`;
+  }
+  const size = Math.max(1, Math.floor(width));
+  const clampedPos = Math.min(durationMs, pos);
+  const filled =
+    size <= 1
+      ? 0
+      : Math.min(size - 1, Math.max(0, Math.floor((clampedPos / durationMs) * (size - 1))));
+  const remaining = Math.max(0, size - 1 - filled);
+  return `⏸ Paused · ${formatDiscordTimestamp(clampedPos)} ${'━'.repeat(filled)}●${'━'.repeat(remaining)} ${formatDiscordTimestamp(durationMs)}`;
+}
+
+function buildDiscordButtons(
+  input: DiscordPlaybackInput,
+  includeTrackLink: boolean
+): Array<{ label: string; url: string }> {
+  const buttons: Array<{ label: string; url: string }> = [];
+  const partyCode = typeof input.partyCode === 'string' ? input.partyCode.trim() : '';
+  if (partyCode) {
+    const partyUrl =
+      typeof input.partyUrl === 'string' && input.partyUrl.startsWith('https://')
+        ? input.partyUrl
+        : `${GET_WAVEFORM_URL}?party=${encodeURIComponent(partyCode)}`;
+    buttons.push({
+      label: clampDiscord(`Listen Together (${partyCode})`, 2, 32),
+      url: partyUrl,
+    });
+  }
+  if (includeTrackLink && isNonLocalYouTubeTrack(input) && input.videoId) {
+    buttons.push({
+      label: 'Listen on YouTube Music',
+      url: `https://music.youtube.com/watch?v=${encodeURIComponent(input.videoId)}`,
+    });
+  }
+  buttons.push({
+    label: 'Get WaveForm',
+    url: GET_WAVEFORM_URL,
+  });
+  return buttons.slice(0, 2);
+}
+
 export function buildDiscordActivityPayload(
   input: DiscordPlaybackInput,
   options: {
@@ -263,16 +325,44 @@ export function buildDiscordActivityPayload(
   const showButtons = options.showButtons !== false;
   const includeStatusDisplayType = options.includeStatusDisplayType !== false;
 
+  const mode: DiscordPresenceMode =
+    input.presenceMode ?? (input.isPlaying ? 'playing' : 'paused');
+
+  if (mode === 'browsing') {
+    const browsingDetails = clampDiscord(
+      input.browsingText || 'Browsing recommendations',
+      2,
+      128
+    );
+    const activity: DiscordActivityPayload = {
+      type: 2,
+      ...(includeStatusDisplayType ? { status_display_type: 0 as const } : {}),
+      details: browsingDetails,
+      state: 'WaveForm Desktop',
+      assets: {
+        large_image: 'waveform_logo',
+        large_text: 'WaveForm Desktop',
+      },
+      instance: false,
+    };
+    if (showButtons) {
+      activity.buttons = buildDiscordButtons(input, false);
+    }
+    return activity;
+  }
+
+  const isPlayingMode = mode === 'playing';
   const title = (input.title || 'WaveForm').trim() || 'WaveForm';
   const artist = (input.artist || 'Unknown Artist').trim() || 'Unknown Artist';
-  const isPlaying = Boolean(input.isPlaying);
   const rawDurSec =
     typeof input.durationSec === 'number' && input.durationSec > 0
       ? input.durationSec
       : typeof input.durationMs === 'number' && input.durationMs > 0
       ? input.durationMs / 1000
       : 0;
+  const durMs = Math.round(rawDurSec * 1000);
   const posSec = Math.max(0, (Number(input.positionMs) || 0) / 1000);
+  const posMs = Math.round(posSec * 1000);
   const safeSpeed =
     typeof input.playbackSpeed === 'number' && input.playbackSpeed > 0
       ? input.playbackSpeed
@@ -287,26 +377,44 @@ export function buildDiscordActivityPayload(
     : 'waveform_logo';
 
   const quality = (input.sourceQuality || 'Hi-Fi').trim() || 'Hi-Fi';
-  const smallImage = isPlaying ? 'waveform_play' : 'waveform_pause';
-  const smallText = isPlaying ? `${quality} • WaveForm` : 'Paused • WaveForm';
+  const trimmedAlbum = typeof input.albumName === 'string' ? input.albumName.trim() : '';
+  const hasDistinctAlbum =
+    trimmedAlbum.length > 0 && trimmedAlbum.toLowerCase() !== title.toLowerCase();
+
+  const statusDisplayType: 0 | 1 | 2 = !isPlayingMode
+    ? 0
+    : getStatusDisplayTypeValue(format);
+
+  const assets: DiscordActivityPayload['assets'] = isPlayingMode
+    ? {
+        large_image: largeImage,
+        ...(hasDistinctAlbum ? { large_text: clampDiscord(trimmedAlbum, 2, 128) } : {}),
+        small_image: 'waveform_play',
+        small_text: clampDiscord(`${quality} • WaveForm`, 2, 128),
+      }
+    : {
+        large_image: largeImage,
+        large_text: clampDiscord(formatDiscordPausedBar(posMs, durMs), 2, 128),
+        small_image: 'waveform_pause',
+        small_text: clampDiscord(
+          durMs > 0
+            ? `Paused at ${formatDiscordTimestamp(posMs)} / ${formatDiscordTimestamp(durMs)}`
+            : 'Paused • WaveForm',
+          2,
+          128
+        ),
+      };
 
   const activity: DiscordActivityPayload = {
     type: 2,
-    ...(includeStatusDisplayType
-      ? { status_display_type: getStatusDisplayTypeValue(format) }
-      : {}),
+    ...(includeStatusDisplayType ? { status_display_type: statusDisplayType } : {}),
     details: clampDiscord(detailsRaw, 2, 128),
     state: clampDiscord(stateRaw, 2, 128),
-    assets: {
-      large_image: largeImage,
-      large_text: clampDiscord(input.albumName || title || 'WaveForm', 2, 128),
-      small_image: smallImage,
-      small_text: clampDiscord(smallText, 2, 128),
-    },
+    assets,
     instance: false,
   };
 
-  if (isPlaying && rawDurSec > 0 && showTimeRemaining) {
+  if (isPlayingMode && rawDurSec > 0 && showTimeRemaining) {
     const nowSec = (options.nowMs ?? Date.now()) / 1000;
     const clampedPosSec = Math.min(rawDurSec, posSec);
     const start = Math.floor(nowSec - clampedPosSec / safeSpeed);
@@ -315,29 +423,7 @@ export function buildDiscordActivityPayload(
   }
 
   if (showButtons) {
-    const buttons: Array<{ label: string; url: string }> = [];
-    const partyCode = typeof input.partyCode === 'string' ? input.partyCode.trim() : '';
-    if (partyCode) {
-      const partyUrl =
-        typeof input.partyUrl === 'string' && input.partyUrl.startsWith('https://')
-          ? input.partyUrl
-          : `${GET_WAVEFORM_URL}?party=${encodeURIComponent(partyCode)}`;
-      buttons.push({
-        label: clampDiscord(`Listen Together (${partyCode})`, 2, 32),
-        url: partyUrl,
-      });
-    }
-    if (isNonLocalYouTubeTrack(input) && input.videoId) {
-      buttons.push({
-        label: 'Listen on YouTube Music',
-        url: `https://music.youtube.com/watch?v=${encodeURIComponent(input.videoId)}`,
-      });
-    }
-    buttons.push({
-      label: 'Get WaveForm',
-      url: GET_WAVEFORM_URL,
-    });
-    activity.buttons = buttons.slice(0, 2);
+    activity.buttons = buildDiscordButtons(input, true);
   }
 
   return activity;
@@ -690,6 +776,11 @@ export class DiscordRpcManager {
 
     const current = this.lastPlayback;
     if (!current) return false;
+
+    if (current.presenceMode === 'browsing') {
+      this.sendActivityNow(current, null);
+      return this.status === 'CONNECTED';
+    }
 
     const rawArt = (current.thumbnailUrl || current.artworkUrl || '').trim();
     const cacheKey = `${(current.artist || '').toLowerCase()}|${(current.title || '').toLowerCase()}`;

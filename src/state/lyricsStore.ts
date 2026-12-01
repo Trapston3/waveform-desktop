@@ -4,11 +4,19 @@
 import { create } from 'zustand';
 import type { Song } from '../models/Song';
 import type { ParsedLyrics } from '../services/LyricsService';
-import { LyricsService } from '../services/LyricsService';
+import { LYRIC_PROVIDER_CHAIN, LyricsService } from '../services/LyricsService';
+import { StorageService } from '../services/StorageService';
 import { hasNonLatinScript } from '../utils/transliterate';
 import { useSettingsStore } from './settingsStore';
 import { useLyricVisualizerStore } from '../lyricVisualizer/state/lyricVisualizerStore';
 import { getPlatformBridge, hasPlatformBridge } from '../platform/index';
+
+const defaultLyricsPrefStorage = new StorageService();
+let lyricsPrefStorage = defaultLyricsPrefStorage;
+
+export function setLyricsPreferenceStorageForTests(storage: StorageService | null): void {
+  lyricsPrefStorage = storage ?? defaultLyricsPrefStorage;
+}
 
 export type LyricsStatus = 'idle' | 'loading' | 'found' | 'not_found' | 'empty' | 'error';
 
@@ -55,15 +63,25 @@ export function shiftLrcTimestamps(rawLrc: string, deltaMs: number): string {
     });
 }
 
+export interface FetchLyricsOptions {
+  bypassCache?: boolean;
+  pinnedProviderOverride?: string | null;
+}
+
 export interface LyricsState {
   currentTrackId: string | null;
   lyricsData: ParsedLyrics | null;
   isLoading: boolean;
   status: LyricsStatus;
   error: string | null;
+  pinnedProvider: string | null;
+  availableProviders: readonly string[];
 
-  fetchLyricsForTrack: (track: Song | null) => Promise<void>;
+  fetchLyricsForTrack: (track: Song | null, options?: FetchLyricsOptions) => Promise<void>;
   reloadLyricsForTrack: (track: Song | null) => Promise<void>;
+  setPinnedProviderForTrack: (track: Song, provider: string | null) => Promise<void>;
+  setOffsetForTrack: (trackKey: string, offsetMs: number) => Promise<void>;
+  resetLyricsSyncForTrack: (track: Song) => Promise<void>;
   clearLyrics: () => void;
   setLyricsData: (lyrics: ParsedLyrics | null) => void;
 }
@@ -120,24 +138,51 @@ export const useLyricsStore = create<LyricsState>((set, get) => ({
   isLoading: false,
   status: 'idle',
   error: null,
+  pinnedProvider: null,
+  availableProviders: LYRIC_PROVIDER_CHAIN,
 
-  fetchLyricsForTrack: async (track: Song | null) => {
+  fetchLyricsForTrack: async (track: Song | null, options?: FetchLyricsOptions) => {
     if (!track) {
-      set({ currentTrackId: null, lyricsData: null, isLoading: false, status: 'idle', error: null });
+      set({
+        currentTrackId: null,
+        lyricsData: null,
+        isLoading: false,
+        status: 'idle',
+        error: null,
+        pinnedProvider: null,
+      });
       return;
     }
 
     const trackId = track.videoId || track.id || 'unknown';
+    const bypassCache = Boolean(options?.bypassCache);
 
-    // If already loaded for this track, avoid re-fetching
+    // If already loaded for this track, avoid re-fetching unless explicitly requested
     const current = get();
-    if (current.currentTrackId === trackId && current.lyricsData !== null) {
+    if (
+      !bypassCache &&
+      options?.pinnedProviderOverride === undefined &&
+      current.currentTrackId === trackId &&
+      current.lyricsData !== null
+    ) {
       const nextStatus = deriveSettledStatus(current.lyricsData);
       if (current.status !== nextStatus) {
         set({ status: nextStatus });
       }
       return;
     }
+
+    let persistedPref: { offsetMs?: number; pinnedProvider?: string | null } | null = null;
+    try {
+      persistedPref = await lyricsPrefStorage.getTrackLyricsPreference(trackId);
+    } catch {
+      persistedPref = null;
+    }
+
+    const activePinnedProvider =
+      options?.pinnedProviderOverride !== undefined
+        ? options.pinnedProviderOverride
+        : persistedPref?.pinnedProvider ?? null;
 
     // Set loading state (suppresses "No lyrics" flash)
     set({
@@ -146,7 +191,12 @@ export const useLyricsStore = create<LyricsState>((set, get) => ({
       isLoading: true,
       status: 'loading',
       error: null,
+      pinnedProvider: activePinnedProvider,
     });
+
+    if (typeof persistedPref?.offsetMs === 'number' && Number.isFinite(persistedPref.offsetMs)) {
+      useLyricVisualizerStore.getState().setSongOffsetMs(persistedPref.offsetMs, trackId);
+    }
 
     const api = hasPlatformBridge() ? getPlatformBridge() : undefined;
     const cacheKeyArg = {
@@ -178,6 +228,7 @@ export const useLyricsStore = create<LyricsState>((set, get) => ({
               isLoading: false,
               status: deriveSettledStatus(enrichedCustom),
               error: null,
+              pinnedProvider: activePinnedProvider,
             });
             if (typeof customRec.offsetMs === 'number' && Number.isFinite(customRec.offsetMs)) {
               useLyricVisualizerStore.getState().setSongOffsetMs(customRec.offsetMs, trackId);
@@ -190,7 +241,7 @@ export const useLyricsStore = create<LyricsState>((set, get) => ({
         }
       }
 
-      if (typeof api?.getCustomLyricsOffset === 'function') {
+      if (persistedPref?.offsetMs === undefined && typeof api?.getCustomLyricsOffset === 'function') {
         try {
           const savedOffset = await api.getCustomLyricsOffset(trackId);
           if (typeof savedOffset === 'number' && Number.isFinite(savedOffset) && savedOffset !== 0) {
@@ -226,6 +277,7 @@ export const useLyricsStore = create<LyricsState>((set, get) => ({
               isLoading: false,
               status: deriveSettledStatus(enriched),
               error: null,
+              pinnedProvider: activePinnedProvider,
             });
             scheduleAsyncTranslation(trackId, enriched, get, set);
           }
@@ -239,6 +291,7 @@ export const useLyricsStore = create<LyricsState>((set, get) => ({
               isLoading: false,
               status: deriveSettledStatus(enriched),
               error: null,
+              pinnedProvider: activePinnedProvider,
             });
             scheduleAsyncTranslation(trackId, enriched, get, set);
           }
@@ -249,27 +302,33 @@ export const useLyricsStore = create<LyricsState>((set, get) => ({
         }
       }
 
-      // Check persistent disk cache before hitting network (return immediately only if synced)
+      // Check persistent disk cache before hitting network (return immediately only if synced & matches pin)
       let cachedPlainFallback: ParsedLyrics | null = null;
-      if (typeof api?.getMetadataCache === 'function') {
+      if (!bypassCache && typeof api?.getMetadataCache === 'function') {
         try {
           const cached = await api.getMetadataCache(cacheKeyArg);
           if (get().currentTrackId !== trackId) return;
           if (cached?.lyrics) {
             const enriched = LyricsService.enrichNonLatinLyrics(cached.lyrics as ParsedLyrics);
+            const providerMatchesPin =
+              !activePinnedProvider ||
+              (enriched.provider || '').toLowerCase() === activePinnedProvider.toLowerCase();
             const isCachedSynced =
               enriched.isSynced !== false && enriched.type !== 'UNSYNCED' && enriched.syncType !== 'plain';
-            if (isCachedSynced) {
+            if (isCachedSynced && providerMatchesPin) {
               set({
                 lyricsData: enriched,
                 isLoading: false,
                 status: deriveSettledStatus(enriched),
                 error: null,
+                pinnedProvider: activePinnedProvider,
               });
               scheduleAsyncTranslation(trackId, enriched, get, set, cacheKeyArg, api);
               return;
             }
-            cachedPlainFallback = enriched;
+            if (providerMatchesPin) {
+              cachedPlainFallback = enriched;
+            }
           }
         } catch {
           // Cache read failure is non-fatal
@@ -282,7 +341,8 @@ export const useLyricsStore = create<LyricsState>((set, get) => ({
         track.artist || '',
         track.albumName || track.album || undefined,
         track.durationSec,
-        embeddedPlainFallback
+        embeddedPlainFallback,
+        { pinnedProvider: activePinnedProvider, bypassCache }
       );
 
       // Guard against track changing while fetch was in-flight
@@ -296,6 +356,7 @@ export const useLyricsStore = create<LyricsState>((set, get) => ({
           isLoading: false,
           status: deriveSettledStatus(enriched),
           error: null,
+          pinnedProvider: activePinnedProvider,
         });
         if (typeof api?.setMetadataCache === 'function') {
           Promise.resolve(api.setMetadataCache(cacheKeyArg, { lyrics: enriched })).catch(() => {});
@@ -307,6 +368,7 @@ export const useLyricsStore = create<LyricsState>((set, get) => ({
           isLoading: false,
           status: 'not_found',
           error: 'NO_LYRICS',
+          pinnedProvider: activePinnedProvider,
         });
       }
     } catch (err: any) {
@@ -316,6 +378,7 @@ export const useLyricsStore = create<LyricsState>((set, get) => ({
           isLoading: false,
           status: 'error',
           error: err?.message || 'FETCH_FAILED',
+          pinnedProvider: activePinnedProvider,
         });
       }
     }
@@ -324,12 +387,82 @@ export const useLyricsStore = create<LyricsState>((set, get) => ({
   reloadLyricsForTrack: async (track: Song | null) => {
     set({ currentTrackId: null, lyricsData: null, isLoading: false, status: 'idle', error: null });
     if (track) {
-      await get().fetchLyricsForTrack(track);
+      await get().fetchLyricsForTrack(track, { bypassCache: true });
     }
   },
 
+  setPinnedProviderForTrack: async (track: Song, provider: string | null) => {
+    const trackId = track.videoId || track.id || 'unknown';
+    const normalizedProvider =
+      typeof provider === 'string' && provider.trim() ? provider.trim() : null;
+    try {
+      await lyricsPrefStorage.saveTrackLyricsPreference(trackId, {
+        pinnedProvider: normalizedProvider,
+      });
+    } catch {
+      // Non-fatal persistence failure
+    }
+    set({ pinnedProvider: normalizedProvider });
+    LyricsService.clearCache();
+    await get().fetchLyricsForTrack(track, {
+      bypassCache: true,
+      pinnedProviderOverride: normalizedProvider,
+    });
+  },
+
+  setOffsetForTrack: async (trackKey: string, offsetMs: number) => {
+    const cleanKey = String(trackKey || '').trim();
+    if (!cleanKey) return;
+    const safeOffset = Number.isFinite(offsetMs) ? Math.round(offsetMs) : 0;
+    useLyricVisualizerStore.getState().setSongOffsetMs(safeOffset, cleanKey);
+    try {
+      await lyricsPrefStorage.saveTrackLyricsPreference(cleanKey, { offsetMs: safeOffset });
+    } catch {
+      // Non-fatal persistence failure
+    }
+    const api = hasPlatformBridge() ? getPlatformBridge() : undefined;
+    if (typeof api?.setCustomLyricsOffset === 'function') {
+      try {
+        await api.setCustomLyricsOffset(cleanKey, safeOffset);
+      } catch {
+        // Non-fatal IPC failure
+      }
+    }
+  },
+
+  resetLyricsSyncForTrack: async (track: Song) => {
+    const trackId = track.videoId || track.id || 'unknown';
+    try {
+      await lyricsPrefStorage.clearTrackLyricsPreference(trackId);
+    } catch {
+      // Non-fatal persistence failure
+    }
+    useLyricVisualizerStore.getState().resetSongOffsetMs(trackId);
+    const api = hasPlatformBridge() ? getPlatformBridge() : undefined;
+    if (typeof api?.setCustomLyricsOffset === 'function') {
+      try {
+        await api.setCustomLyricsOffset(trackId, 0);
+      } catch {
+        // Non-fatal IPC failure
+      }
+    }
+    set({ pinnedProvider: null });
+    LyricsService.clearCache();
+    await get().fetchLyricsForTrack(track, {
+      bypassCache: true,
+      pinnedProviderOverride: null,
+    });
+  },
+
   clearLyrics: () => {
-    set({ currentTrackId: null, lyricsData: null, isLoading: false, status: 'idle', error: null });
+    set({
+      currentTrackId: null,
+      lyricsData: null,
+      isLoading: false,
+      status: 'idle',
+      error: null,
+      pinnedProvider: null,
+    });
   },
 
   setLyricsData: (lyrics: ParsedLyrics | null) => {

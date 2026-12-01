@@ -10,7 +10,9 @@ import { MlAudioService } from '../../services/MlAudioService';
 import type { AppSettings } from '../../models/Settings';
 import {
   DISCORD_DEFAULT_CLIENT_ID,
+  DISCORD_PAUSE_TO_BROWSING_MS,
   DiscordRpcService,
+  mapNavigationToBrowsingText,
   type DiscordRpcConfig,
 } from '../../services/DiscordRpcService';
 import { useOfflineCacheStore } from '../../services/OfflineCacheService';
@@ -18,6 +20,7 @@ import { usePartyStore } from '../../services/PartySyncClient';
 import { ListeningSessionTracker } from '../../services/StorageService';
 import { StreamResolver } from '../../services/StreamResolver';
 import { useLibraryStore } from '../../state/libraryStore';
+import { useNavigationStore } from '../../state/navigationStore';
 import { usePlayerStore } from '../../state/playerStore';
 import { useQueueStore } from '../../state/queueStore';
 import { useSettingsStore } from '../../state/settingsStore';
@@ -266,6 +269,11 @@ export function useAudioController() {
   useEffect(() => {
     const rpc = discordRpcRef.current ?? (discordRpcRef.current = new DiscordRpcService());
     let scrubDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+    const initNow = Date.now();
+    let pausedSinceMs: number | null =
+      usePlayerStore.getState().playbackState === 'PLAYING' ? null : initNow;
+    let lastInteractionAtMs = initNow;
+    let lastInteractionRecordedAt = 0;
     let lastPush = {
       videoId: null as string | null,
       isPlaying: false,
@@ -280,17 +288,49 @@ export function useAudioController() {
       }
     };
 
-    const pushDiscordPlayback = (overridePosMs?: number) => {
+    const syncDiscordPresence = (opts?: { overridePosMs?: number; force?: boolean }) => {
+      const now = Date.now();
       const settings = useSettingsStore.getState().settings;
       const p = usePlayerStore.getState();
-      if (!settings['scrobble.discordRpcEnabled'] || !p.currentTrack) {
+      const nav = useNavigationStore.getState();
+      const party = usePartyStore.getState();
+
+      const enabled = Boolean(settings['scrobble.discordRpcEnabled']);
+      if (!enabled) {
         lastPush = { videoId: null, isPlaying: false, posMs: 0, pushedAtMs: 0 };
-        rpc.clearActivity();
+        rpc.syncLifecycle({
+          enabled: false,
+          song: p.currentTrack,
+          isPlaying: false,
+          pausedDurationMs: 0,
+          idleDurationMs: 0,
+          windowHiddenAndIdle: false,
+          nowMs: now,
+          force: opts?.force,
+        });
         return;
       }
 
+      const isPlaying = p.playbackState === 'PLAYING';
+      if (isPlaying && p.currentTrack) {
+        pausedSinceMs = null;
+      } else if (pausedSinceMs === null) {
+        pausedSinceMs = now;
+      }
+
+      const pausedDurationMs =
+        isPlaying || pausedSinceMs === null ? 0 : Math.max(0, now - pausedSinceMs);
+      const idleDurationMs = isPlaying ? 0 : Math.max(0, now - lastInteractionAtMs);
+      const hasTrack = Boolean(p.currentTrack);
+      const isHidden = typeof document !== 'undefined' && Boolean(document.hidden);
+      const windowHiddenAndIdle =
+        isHidden &&
+        (!hasTrack
+          ? idleDurationMs >= 60_000
+          : pausedDurationMs >= DISCORD_PAUSE_TO_BROWSING_MS);
+
       const rawPosMs =
-        overridePosMs ??
+        opts?.overridePosMs ??
         (p.isScrubbing
           ? p.positionMs
           : p.audioEngine
@@ -298,31 +338,50 @@ export function useAudioController() {
           : p.positionMs);
       const posMs = Math.max(0, Math.round(Number.isFinite(rawPosMs) ? rawPosMs : 0));
       const engineDurMs = p.audioEngine ? p.audioEngine.getCurrentDurationMs() : 0;
-      const durMs =
-        engineDurMs > 0
+      const durMs = p.currentTrack
+        ? engineDurMs > 0
           ? engineDurMs
           : p.durationMs > 0
           ? p.durationMs
-          : Math.round(resolveDurationSec(p.currentTrack.durationSec, 0) * 1000);
-      const isPlaying = p.playbackState === 'PLAYING';
-      const activeQuality = p.activeStreamQuality || p.currentTrack.sourceQuality;
+          : Math.round(resolveDurationSec(p.currentTrack.durationSec, 0) * 1000)
+        : 0;
 
-      rpc.updatePlayback(
-        {
-          ...p.currentTrack,
-          sourceQuality: activeQuality,
-        },
-        posMs,
-        durMs,
+      const browsingText = mapNavigationToBrowsingText(nav.current, {
+        isSettingsOpen: nav.isSettingsOpen,
+        isEqualizerOpen: nav.isEqualizerOpen,
+        inPartyRoom: party.status === 'connected',
+      });
+
+      const trackForRpc = p.currentTrack
+        ? {
+            ...p.currentTrack,
+            sourceQuality: p.activeStreamQuality || p.currentTrack.sourceQuality,
+          }
+        : null;
+
+      const mode = rpc.syncLifecycle({
+        enabled,
+        song: trackForRpc,
+        positionMs: posMs,
+        durationMs: durMs,
         isPlaying,
-        1.0
-      );
-      lastPush = {
-        videoId: p.currentTrack.videoId,
-        isPlaying,
-        posMs,
-        pushedAtMs: Date.now(),
-      };
+        playbackSpeed: 1.0,
+        pausedDurationMs,
+        idleDurationMs,
+        windowHiddenAndIdle,
+        browsingText,
+        nowMs: now,
+        force: opts?.force,
+      });
+
+      if (mode === 'playing' || mode === 'paused') {
+        lastPush = {
+          videoId: p.currentTrack?.videoId ?? null,
+          isPlaying: mode === 'playing',
+          posMs,
+          pushedAtMs: now,
+        };
+      }
     };
 
     // Initial mount config & party state (usePartyStore already manages player playback sync via attachPlayerStoreSync)
@@ -333,10 +392,42 @@ export function useAudioController() {
     );
     const initialConfig = buildDiscordConfig(useSettingsStore.getState().settings);
     rpc.configure(initialConfig);
-    if (!initialConfig.enabled || !usePlayerStore.getState().currentTrack) {
-      rpc.clearActivity();
-    } else {
-      pushDiscordPlayback();
+    syncDiscordPresence({ force: true });
+
+    const recordInteraction = (forceWake = false) => {
+      const now = Date.now();
+      const wasIdle = rpc.getPresenceMode() === 'idle';
+      lastInteractionAtMs = now;
+      if (wasIdle || forceWake) {
+        lastInteractionRecordedAt = now;
+        syncDiscordPresence({ force: wasIdle });
+        return;
+      }
+      if (now - lastInteractionRecordedAt < 2_000) return;
+      lastInteractionRecordedAt = now;
+    };
+
+    const onInteractionEvent = () => {
+      recordInteraction(false);
+    };
+
+    const onVisibilityChange = () => {
+      const isVisible = typeof document !== 'undefined' ? !document.hidden : true;
+      if (isVisible) {
+        recordInteraction(true);
+      } else {
+        syncDiscordPresence();
+      }
+    };
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('pointerdown', onInteractionEvent, { passive: true });
+      window.addEventListener('keydown', onInteractionEvent, { passive: true });
+      window.addEventListener('wheel', onInteractionEvent, { passive: true });
+      window.addEventListener('focus', onInteractionEvent, { passive: true });
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibilityChange);
     }
 
     const unsubParty = usePartyStore.subscribe((party, prevParty) => {
@@ -349,7 +440,7 @@ export function useAudioController() {
       }
       rpc.setPartyState(party.status === 'connected' ? party.partyCode : null, party.lanUrl);
       if (useSettingsStore.getState().settings['scrobble.discordRpcEnabled']) {
-        pushDiscordPlayback();
+        syncDiscordPresence({ force: true });
       }
     });
 
@@ -367,16 +458,41 @@ export function useAudioController() {
         rpc.clearActivity();
         return;
       }
-      pushDiscordPlayback();
+      lastInteractionAtMs = Date.now();
+      syncDiscordPresence({ force: true });
+    });
+
+    const unsubNav = useNavigationStore.subscribe((nav, prevNav) => {
+      if (
+        nav.current === prevNav?.current &&
+        nav.isSettingsOpen === prevNav?.isSettingsOpen &&
+        nav.isEqualizerOpen === prevNav?.isEqualizerOpen
+      ) {
+        return;
+      }
+      lastInteractionAtMs = Date.now();
+      if (usePlayerStore.getState().playbackState !== 'PLAYING') {
+        syncDiscordPresence();
+      }
     });
 
     const unsubPlayerRpc = usePlayerStore.subscribe((state, prevState) => {
       const trackChanged = state.currentTrack?.videoId !== prevState?.currentTrack?.videoId;
+      const playStateChanged = state.playbackState !== prevState?.playbackState;
+      if (playStateChanged) {
+        if (state.playbackState === 'PLAYING') {
+          pausedSinceMs = null;
+          lastInteractionAtMs = Date.now();
+        } else {
+          pausedSinceMs = Date.now();
+        }
+      }
+
       if (!state.currentTrack) {
         if (trackChanged) {
           clearScrubTimer();
           lastPush = { videoId: null, isPlaying: false, posMs: 0, pushedAtMs: 0 };
-          rpc.clearActivity();
+          syncDiscordPresence({ force: true });
         }
         return;
       }
@@ -385,13 +501,15 @@ export function useAudioController() {
         return;
       }
 
-      const playStateChanged = state.playbackState !== prevState?.playbackState;
       const qualityChanged = state.activeStreamQuality !== prevState?.activeStreamQuality;
       const scrubCompleted = Boolean(prevState?.isScrubbing) && !state.isScrubbing;
 
       if (trackChanged || playStateChanged || qualityChanged || scrubCompleted) {
         clearScrubTimer();
-        pushDiscordPlayback(scrubCompleted ? state.positionMs : undefined);
+        syncDiscordPresence({
+          overridePosMs: scrubCompleted ? state.positionMs : undefined,
+          force: true,
+        });
         return;
       }
 
@@ -400,7 +518,10 @@ export function useAudioController() {
           clearScrubTimer();
           scrubDebounceTimer = setTimeout(() => {
             scrubDebounceTimer = null;
-            pushDiscordPlayback(usePlayerStore.getState().positionMs);
+            syncDiscordPresence({
+              overridePosMs: usePlayerStore.getState().positionMs,
+              force: true,
+            });
           }, 400);
         }
         return;
@@ -414,15 +535,35 @@ export function useAudioController() {
           lastPush.videoId !== state.currentTrack.videoId ||
           Math.abs(state.positionMs - expectedPosMs) > 2000
         ) {
-          pushDiscordPlayback(state.positionMs);
+          syncDiscordPresence({
+            overridePosMs: state.positionMs,
+            force: true,
+          });
         }
       }
     });
 
+    const lifecycleInterval = setInterval(() => {
+      if (usePlayerStore.getState().playbackState !== 'PLAYING') {
+        syncDiscordPresence();
+      }
+    }, 10_000);
+
     return () => {
       clearScrubTimer();
+      clearInterval(lifecycleInterval);
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('pointerdown', onInteractionEvent);
+        window.removeEventListener('keydown', onInteractionEvent);
+        window.removeEventListener('wheel', onInteractionEvent);
+        window.removeEventListener('focus', onInteractionEvent);
+      }
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+      }
       unsubParty();
       unsubDiscordSettings();
+      unsubNav();
       unsubPlayerRpc();
       rpc.clearActivity();
     };

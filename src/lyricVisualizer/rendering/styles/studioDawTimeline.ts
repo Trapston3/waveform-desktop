@@ -18,7 +18,7 @@ import {
   type ILyricVisualStyle,
   type StyleMeasurementSpec,
 } from '../styleInterface';
-import { detectMagicWordEffect } from '../lyricSemantics';
+import { detectMagicWordEffect, type MagicWordKind } from '../lyricSemantics';
 import {
   drawSemanticWordMicroFx,
   drawWordIcon,
@@ -45,6 +45,7 @@ interface DawWordClip {
   readonly startSeconds: number;
   readonly endSeconds: number;
   readonly iconId: WordIconId | null;
+  readonly magicKind: MagicWordKind | null;
 }
 
 /**
@@ -196,6 +197,7 @@ export class StudioDawTimelineStyle implements ILyricVisualStyle {
           startSeconds: startS,
           endSeconds: endS,
           iconId: resolveWordIcon(cleanText, resolved.primaryText),
+          magicKind: detectMagicWordEffect(cleanText),
         });
       }
     }
@@ -368,20 +370,21 @@ export class StudioDawTimelineStyle implements ILyricVisualStyle {
     this.ensurePrecomputed(lyrics, frame.scriptMode ?? 'auto');
 
     // 2. DAW Arrangement Frame Geometry strictly within getFocalRect
-    const marginX = Math.max(14, Math.round(focal.width * 0.032));
-    const marginY = Math.max(16, Math.round(height * 0.055));
+    const safeH = Math.max(120, Number.isFinite(height) ? height : 600);
+    const marginX = Math.max(12, Math.round(focal.width * 0.032));
+    const marginY = Math.max(10, Math.min(Math.round(safeH * 0.055), Math.floor(safeH * 0.08)));
     const panelX = focal.left + marginX;
-    const panelW = Math.max(220, focal.width - marginX * 2);
+    const panelW = Math.max(160, focal.width - marginX * 2);
     const panelY = marginY;
-    const panelH = Math.max(220, height - marginY * 2);
+    const panelH = Math.max(100, safeH - marginY * 2);
 
     const trackHeaderW = panelW >= 540 ? Math.min(118, Math.round(panelW * 0.16)) : 0;
     const timelineX = panelX + trackHeaderW;
-    const timelineW = panelW - trackHeaderW;
-    const rulerH = 28;
-    const lowerAutoH = Math.max(66, Math.min(112, Math.round(panelH * 0.24)));
+    const timelineW = Math.max(80, panelW - trackHeaderW);
+    const rulerH = Math.min(28, Math.max(18, Math.floor(panelH * 0.14)));
+    const lowerAutoH = Math.max(44, Math.min(112, Math.round(panelH * 0.24)));
     const lanesTopY = panelY + rulerH;
-    const lanesTotalH = Math.max(90, panelH - rulerH - lowerAutoH - 8);
+    const lanesTotalH = Math.max(48, panelH - rulerH - lowerAutoH - 8);
     const laneH = lanesTotalH / TRACK_LANE_COUNT;
     const autoTopY = lanesTopY + lanesTotalH + 8;
 
@@ -436,7 +439,7 @@ export class StudioDawTimelineStyle implements ILyricVisualStyle {
 
         // Lane stripe
         ctx.fillStyle = laneColor;
-        ctx.fillRect(panelX + 4, ly + 6, 3, laneH - 12);
+        ctx.fillRect(panelX + 4, ly + 6, 3, Math.max(2, laneH - 12));
 
         ctx.font = `600 10.5px ${DAW_MONO_STACK}`;
         ctx.fillStyle = 'rgba(226, 232, 240, 0.82)';
@@ -528,7 +531,7 @@ export class StudioDawTimelineStyle implements ILyricVisualStyle {
       const rawX = playheadX + (clip.startSeconds - currentTime) * pxPerSec;
       const exactW = (clip.endSeconds - clip.startSeconds) * pxPerSec;
       const clipW = Math.max(minClipW, exactW);
-      const clipH = Math.max(24, Math.min(laneH * 0.62, 46));
+      const clipH = Math.max(12, Math.min(Math.max(12, laneH - 4), Math.max(24, Math.min(laneH * 0.62, 46))));
       const laneCenterY = lanesTopY + (clip.laneIndex + 0.5) * laneH;
       const clipY = laneCenterY - clipH * 0.5 + clip.pitchOffsetNorm * (laneH - clipH);
 
@@ -662,7 +665,7 @@ export class StudioDawTimelineStyle implements ILyricVisualStyle {
       }
 
       if (isActive && !frame.reduceMotion) {
-        const magic = detectMagicWordEffect(clip.text);
+        const magic = clip.magicKind;
         if (magic) {
           const motionScale =
             frame.motionIntensity === 'vivid'
@@ -726,9 +729,12 @@ export class StudioDawTimelineStyle implements ILyricVisualStyle {
       ctx.restore();
 
       ctx.save();
-      const pillW = Math.min(240, timelineW * 0.52);
-      const pillH = 26;
-      const pillX = Math.min(timelineX + timelineW - pillW - 10, playheadX + 16);
+      const pillW = Math.max(120, Math.min(240, timelineW * 0.52));
+      const pillH = Math.min(26, Math.max(16, lanesTotalH * 0.4));
+      const pillX = Math.max(
+        timelineX + 6,
+        Math.min(timelineX + timelineW - pillW - 10, playheadX + 16)
+      );
       const pillY = lanesTopY + lanesTotalH * 0.5 - pillH * 0.5;
 
       drawRoundedRectPath(ctx, pillX, pillY, pillW, pillH, 13);

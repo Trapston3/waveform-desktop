@@ -291,7 +291,8 @@ export class SyncEngine {
     const elapsedSinceSnapshotSec = snapshot.isPlaying
       ? Math.max(0, (nowMs - snapshot.timestampMs) / 1000) * (snapshot.playbackRate || 1)
       : 0;
-    const rawExtrapolated = Math.max(0, snapshot.positionSeconds + elapsedSinceSnapshotSec);
+    const latency = Math.max(0, Math.min(0.75, Number(snapshot.audioLatencySeconds) || 0));
+    const rawExtrapolated = Math.max(0, snapshot.positionSeconds + elapsedSinceSnapshotSec - latency);
 
     if (
       !didSeekThisFrame &&

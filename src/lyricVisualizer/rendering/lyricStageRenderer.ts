@@ -29,6 +29,8 @@ import { WebGlEffectLayer, type WebGlEffectParams } from './webGlEffectLayer';
 
 const HIT_RECT_CAP = 256;
 const REACTION_POOL_CAP = 24;
+const REACTION_BURST_THRESHOLD = Math.floor(REACTION_POOL_CAP * 0.8);
+const REACTION_BURST_COOLDOWN_MS = 80;
 
 const FALLBACK_PALETTE: LyricPalette = {
   bgDeep: '#0a0d16',
@@ -199,6 +201,7 @@ export class LyricStageRenderer {
   private readonly reactionActive = new Uint8Array(REACTION_POOL_CAP);
   private reactionWriteCursor = 0;
   private reactionActiveCount = 0;
+  private lastReactionSpawnMs = Number.NEGATIVE_INFINITY;
 
   // Pre-allocated reusable objects (zero heap garbage inside 60fps loop)
   private readonly audioMetrics: AudioFrameMetrics = {
@@ -1188,9 +1191,24 @@ export class LyricStageRenderer {
   }
 
   /** Spawns a floating emoji reaction into the preallocated zero-GC particle pool. */
-  spawnReaction(emoji: string): void {
+  spawnReaction(emoji: string, nowMs?: number): void {
     const clean = typeof emoji === 'string' ? emoji.trim() : '';
     if (!clean) return;
+
+    const timestampMs =
+      typeof nowMs === 'number' && Number.isFinite(nowMs)
+        ? nowMs
+        : typeof performance !== 'undefined' && typeof performance.now === 'function'
+        ? performance.now()
+        : Date.now();
+
+    if (
+      this.reactionActiveCount >= REACTION_BURST_THRESHOLD &&
+      timestampMs - this.lastReactionSpawnMs < REACTION_BURST_COOLDOWN_MS
+    ) {
+      return;
+    }
+    this.lastReactionSpawnMs = timestampMs;
 
     let slot = -1;
     for (let i = 0; i < REACTION_POOL_CAP; i++) {

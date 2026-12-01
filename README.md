@@ -4,7 +4,7 @@
   <p><strong>Apple Music-inspired Liquid Glass desktop music player built with Electron, React 19, a Rust <code>napi-rs</code> Native Performance Core, Web Audio DSP, and 12 hardware-accelerated lyric visualizers.</strong></p>
 
   <p>
-    <a href="https://github.com/Trapston3/waveform-desktop/releases/tag/v1.3.8"><img src="https://img.shields.io/badge/Release-v1.3.8-FA2D48?style=flat-square&logo=github&logoColor=white" alt="Release v1.3.8" /></a>
+    <a href="https://github.com/Trapston3/waveform-desktop/releases/tag/v1.3.9"><img src="https://img.shields.io/badge/Release-v1.3.9-FA2D48?style=flat-square&logo=github&logoColor=white" alt="Release v1.3.9" /></a>
     <img src="https://img.shields.io/badge/Rust-waveform--core_Workspace-DEA584?style=flat-square&logo=rust&logoColor=black" alt="Rust waveform-core Workspace" />
     <img src="https://img.shields.io/badge/Electron-30.5.1-47848F?style=flat-square&logo=electron&logoColor=white" alt="Electron" />
     <img src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black" alt="React 19" />
@@ -15,7 +15,7 @@
 
 ---
 
-## Screenshots (`v1.3.8`)
+## Screenshots (`v1.3.9`)
 
 | Now Playing & Apple Music Fluid Mesh | iOS Group Chat + Kinetic Glow (`iosTextingMotion`) |
 | :---: | :---: |
@@ -67,7 +67,7 @@ irm https://raw.githubusercontent.com/Trapston3/waveform-desktop/main/scripts/in
 
 ### Direct `.exe` Download & Fast Delta Updater
 
-Grab [`WaveForm-Setup-1.3.8.exe`](https://github.com/Trapston3/waveform-desktop/releases/download/v1.3.8/WaveForm-Setup-1.3.8.exe) (NSIS installer) or [`WaveForm-Portable-1.3.8.exe`](https://github.com/Trapston3/waveform-desktop/releases/download/v1.3.8/WaveForm-Portable-1.3.8.exe) (standalone executable) from the [v1.3.8 Releases page](https://github.com/Trapston3/waveform-desktop/releases/tag/v1.3.8).
+Grab [`WaveForm-Setup-1.3.9.exe`](https://github.com/Trapston3/waveform-desktop/releases/download/v1.3.9/WaveForm-Setup-1.3.9.exe) (NSIS installer) or [`WaveForm-Portable-1.3.9.exe`](https://github.com/Trapston3/waveform-desktop/releases/download/v1.3.9/WaveForm-Portable-1.3.9.exe) (standalone executable) from the [v1.3.9 Releases page](https://github.com/Trapston3/waveform-desktop/releases/tag/v1.3.9).
 
 ### One-Click In-App Auto-Updater (`electron/appUpdater.ts`, `UpdatePromptModal.tsx`)
 
@@ -97,6 +97,7 @@ WaveForm v1.3.5 splits its Rust workspace cleanly into pure Rust (`native/wavefo
 - **68-Bar Waveform & Live PCM Visualizer (`WaveformExtractor.ts`, `LiveVisualizer.ts`, `WaveformCanvasSeekbar.tsx`)**: Hardware-accelerated High-DPI canvas seekbar with optimistic seek latching.
 
 ### LyricVisualizer Subsystem (`src/lyricVisualizer/`, `electron/lyricVisualizerPlatform.ts`)
+- **Windows CI & Lyrics Sync Hardening (`v1.3.9`)**: Permanently fixes Windows release packaging with bundled 7-Zip resolution, reproducible Cargo/native-core checks, validated release assets, and idempotent GitHub publishing. Adds four-state Discord Rich Presence and a BitChord-inspired lyrics sync overhaul, building on v1.3.8 release hardening.
 - **2.5D Navigation Map Overhaul, Audio-Muxed Exports & Live Party Sync (`v1.3.8`)**: Restored glowing Apple Maps blue/cyan route ribbons across `Cityscape`, `Highway`, and `Countryside` with wider `68m` lookahead turn sync, suspension-isolated grounded sedan wheels + soft additive headlight pool, pulled-back `16:9`/`9:16` framing so route shields never clip, terrain-seated countryside cottages/trees/fences, dense slate-indigo cityscape blocks/streetlamps/sidewalks, and non-collapsing Turn-by-Turn HUD cards & 3-column telemetry pills. Pairs with audio-muxed `.mp4`/`.webm` visualizer clip export (`Include Audio` toggle with silent fallback), Global LRC Timestamp Nudger & scrollable interactive Tap Sync with Undo, automatic Per-Device AutoEQ switching on output changes, and collaborative Listen Together queue voting + floating visualizer emoji reactions (`🔥`, `❤️`, `✨`, `🎶`, `🚀`).
 - **Visual Craft, Theme Polish & Portrait Framing (`v1.3.6`)**: Animated `~1.1s` `Auto` biome/time-of-day transitions in `2.5D Navigation Map`, dynamic song/lyric/BPM overhead highway gantries, unified turn-guidance sync across HUD lane arrows/blinkers/splines, z-fighting-free route ribbons with upgraded `Countryside` meadows & `Cityscape` window-lit setbacks, full-bleed `9:16` portrait clip exports (`cover` default + `contain` opt-in), balanced `Vaporwave` Starfield Ship 3D with non-overlapping dark-pill word typography and compact `9:16` weave, `Solari Split-Flap` whole-word wrapping & bezel padding, `Studio DAW` consistent `LEAD VOX` routing with `#0B0F17` active-clip ink & animated instrumental lanes, and `iOS Messages` tapback clearance with `<= 4.5°` entry tilt. Exports 15s (`16:9` / `9:16` / `1:1`) clips with synced audio via `MediaRecorder`, imports/exports JSON style presets, and renders semantic `wordIconDictionary` icons & micro-animations across every theme.
 - **Flagship iOS Native Design (`IosTextingMotion`)**: Four flagship modes — `Messages` (with Kinetic Pop-up Mode & Zoom), `Liquid Glass`, `Group Chat` (colorful avatar PFPs + active luminescence), and Three.js `2.5D Navigation Map` (`Cityscape` / `Highway` / `Countryside`) with CarPlay turn-by-turn lane guidance & telemetry pills.

@@ -26,9 +26,10 @@ export async function resolve(specifier, context, nextResolve) {
 `;
 register(`data:text/javascript,${encodeURIComponent(resolverHook)}`, import.meta.url);
 
-const { PartyDriftController, PartySyncClient, MockPartyBroadcastServer } = await import(
+const { PartyDriftController, PartySyncClient, MockPartyBroadcastServer, usePartyStore } = await import(
   '../../src/services/PartySyncClient.ts'
 );
+const { PartyLanServer } = await import('../../electron/partyLanServer.ts');
 const { applyPartyQueueAdd, togglePartyTrackUpvote, reorderPartyQueueByVotes } = await import(
   '../../src/models/Party.ts'
 );
@@ -232,5 +233,130 @@ describe('Listen Together 5-Sample NTP & 3-Zone Zero-Loop Sync Controller', () =
     client.handleFrame(rxFrame);
     assert.equal(receivedReactions.length, 1);
     assert.equal(receivedReactions[0].emoji, '🔥');
+  });
+
+  test('PartySyncClient.publishReaction burst-rate-limits at 5 reactions per 3s window and resumes after window elapses', () => {
+    const client = new PartySyncClient();
+    const sentFrames = [];
+    client.setInternetSendHook((f) => sentFrames.push(f));
+
+    const t0 = 1_000_000;
+    for (let i = 0; i < 8; i++) {
+      const allowed = client.publishReaction('🔥', 'Listener', t0 + i * 50);
+      assert.equal(allowed, i < 5, `Reaction #${i + 1} expected allowed=${i < 5}`);
+    }
+    assert.equal(sentFrames.length, 5);
+
+    const afterWindow = client.publishReaction('🎧', 'Listener', t0 + 3100);
+    assert.equal(afterWindow, true);
+    assert.equal(sentFrames.length, 6);
+  });
+
+  test('PartyLanServer loopback reconnect hydrates queue votes, rate-limits bursts, and host disconnect keeps local playback alive', async () => {
+    const server = new PartyLanServer();
+    const info = await server.start({
+      partyCode: 'RECON1',
+      port: 0,
+      hostName: 'Host',
+      controlMode: 'collaborative',
+    });
+
+    const hostClient = new PartySyncClient();
+    const guestClient = new PartySyncClient();
+
+    try {
+      const hostOk = await hostClient.connect('RECON1', info.hostToken, info.localWsUrl, {
+        autoReconnect: false,
+        memberName: 'Host',
+      });
+      assert.equal(hostOk, true);
+
+      let guestMemberId = null;
+      let guestStatusHistory = [];
+      let guestQueues = [];
+      let hostReactions = [];
+      let localPlaybackPlaying = true; // Must NEVER be paused on host disconnect
+
+      hostClient.setCallbacks({
+        onReaction: (rx) => hostReactions.push(rx),
+      });
+
+      guestClient.setCallbacks({
+        onStatusChange: (st) => guestStatusHistory.push(st),
+        onQueueUpdate: (q) => guestQueues.push(q),
+        onPlayStateChange: (isPlaying) => {
+          localPlaybackPlaying = isPlaying;
+        },
+        onSnapshotUpdate: (snap) => {
+          if (snap?.queue) guestQueues.push(snap.queue);
+        },
+      });
+
+      const gOk1 = await guestClient.connect('RECON1', 'guest_token', info.localWsUrl, {
+        autoReconnect: true,
+        memberName: 'GuestOne',
+      });
+      assert.equal(gOk1, true);
+      await new Promise((r) => setTimeout(r, 60));
+
+      guestMemberId = guestClient.getMemberId();
+      assert.ok(guestMemberId);
+
+      // Host adds 2 tracks and guest upvotes the second track
+      hostClient.publishQueueAdd(
+        { videoId: 't_alpha', title: 'Alpha', artist: 'Artist A', durationMs: 120000 },
+        'Host'
+      );
+      hostClient.publishQueueAdd(
+        { videoId: 't_beta', title: 'Beta', artist: 'Artist B', durationMs: 120000 },
+        'Host'
+      );
+      await new Promise((r) => setTimeout(r, 60));
+      guestClient.publishQueueUpvote('t_beta');
+      await new Promise((r) => setTimeout(r, 80));
+
+      // Simulate unexpected socket drop with preserved memberId -> auto-reconnect hydrates votes
+      const beforeReconnectCount = guestQueues.length;
+      guestClient.ws?.close();
+      await new Promise((r) => setTimeout(r, 1400));
+
+      assert.ok(guestQueues.length > beforeReconnectCount, 'Reconnected guest must receive hydrated queue');
+      const latestQueue = guestQueues[guestQueues.length - 1];
+      assert.equal(latestQueue.tracks[0].videoId, 't_beta');
+      assert.equal(latestQueue.tracks[0].upvotes, 1);
+      assert.ok(
+        Array.isArray(latestQueue.tracks[0].upvotedBy) &&
+          latestQueue.tracks[0].upvotedBy.includes(guestMemberId),
+        'Reconnected guest vote identity must persist in upvotedBy'
+      );
+
+      // Server-side rate limit: 8 raw reaction frames in a burst -> at most 5 broadcast
+      hostReactions.length = 0;
+      for (let i = 0; i < 8; i++) {
+        guestClient.ws?.send(
+          JSON.stringify({ type: 'reaction', id: `burst_${i}`, emoji: '🎉' })
+        );
+      }
+      await new Promise((r) => setTimeout(r, 80));
+      assert.ok(
+        hostReactions.length <= 5,
+        `Expected server reaction rate limit <= 5, got ${hostReactions.length}`
+      );
+
+      // Host disconnects/stops server while guest local playback is playing
+      usePartyStore.setState({ status: 'connected', isHost: false });
+      await server.stop();
+      await new Promise((r) => setTimeout(r, 80));
+
+      assert.equal(localPlaybackPlaying, true, 'Host disconnect MUST NOT interrupt guest local playback');
+      assert.ok(
+        guestStatusHistory.includes('reconnecting') || guestStatusHistory.includes('disconnected')
+      );
+    } finally {
+      guestClient.disconnect();
+      hostClient.disconnect();
+      await server.stop();
+      usePartyStore.setState({ status: 'disconnected', error: null });
+    }
   });
 });

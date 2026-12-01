@@ -473,22 +473,33 @@ export class StreamResolver {
           channelTitle: String(it.subtitle || ''),
           durationText: it.secondaryText || '',
           durationSec: TrackMatcher.parseSeconds(it.secondaryText),
+          musicVideoType: typeof it.musicVideoType === 'string' ? it.musicVideoType : null,
         }));
 
       if (candidates.length > 0) {
         if (target) {
-          const ranked = TrackMatcher.rankCandidates(candidates, target);
+          const ranked = TrackMatcher.rankCandidates(candidates, {
+            ...target,
+            preferMusicOnly: target.preferMusicOnly ?? true,
+          });
           if (ranked.length > 0 && ranked[0].videoId) {
             return (
               (await this.resolveViaElectronSabr(ranked[0].videoId)) ||
               (await this.resolveViaDirectClients(ranked[0].videoId))
             );
           }
-        } else if (candidates[0].videoId) {
-          return (
-            (await this.resolveViaElectronSabr(candidates[0].videoId)) ||
-            (await this.resolveViaDirectClients(candidates[0].videoId))
-          );
+        } else {
+          const musicFirst = [...candidates].sort((a, b) => {
+            const rankType = (mvType?: string | null) =>
+              mvType === 'MUSIC_VIDEO_TYPE_ATV' ? 2 : mvType === 'MUSIC_VIDEO_TYPE_OMV' ? 0 : 1;
+            return rankType(b.musicVideoType) - rankType(a.musicVideoType);
+          });
+          if (musicFirst[0]?.videoId) {
+            return (
+              (await this.resolveViaElectronSabr(musicFirst[0].videoId)) ||
+              (await this.resolveViaDirectClients(musicFirst[0].videoId))
+            );
+          }
         }
       }
 
@@ -664,7 +675,7 @@ export class StreamResolver {
     const isDirectYtId = /^[A-Za-z0-9_-]{11}$/.test(targetVideoId);
 
     const target: MatchTarget | undefined = title && artist
-      ? { title, artist, durationSec: targetDurationSec }
+      ? { title, artist, durationSec: targetDurationSec, preferMusicOnly: true }
       : undefined;
 
     // 1. Direct YouTube videoId preservation (priority 1 if songId is an 11-char YouTube ID and not a test fixture)

@@ -464,6 +464,19 @@ export const RadioPartyView: React.FC = memo(() => {
           </div>
         </div>
 
+        {/* Reconnecting Status Pill */}
+        {status === 'reconnecting' && (
+          <div
+            data-testid="party-reconnecting-banner"
+            role="status"
+            aria-live="polite"
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-amber-500/15 border border-amber-400/30 text-xs text-amber-200"
+          >
+            <RefreshCw size={13} className="shrink-0 text-amber-300 animate-spin" />
+            <span>Reconnecting to host — local playback continues uninterrupted</span>
+          </div>
+        )}
+
         {/* Error Banner */}
         {error && (
           <div className="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-rose-500/15 border border-rose-500/30 text-xs text-rose-200">

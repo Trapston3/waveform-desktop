@@ -20,7 +20,7 @@ import {
   type ILyricVisualStyle,
   type StyleMeasurementSpec,
 } from '../styleInterface';
-import { detectMagicWordEffect } from '../lyricSemantics';
+import { detectMagicWordEffect, type MagicWordKind } from '../lyricSemantics';
 import {
   drawSemanticWordMicroFx,
   drawWordIcon,
@@ -96,6 +96,7 @@ interface PrecomputedFlapWord {
   readonly startSeconds: number;
   readonly endSeconds: number;
   readonly iconId: WordIconId | null;
+  readonly magicKind: MagicWordKind | null;
 }
 
 interface PrecomputedFlapLine {
@@ -255,6 +256,7 @@ export class SolariSplitFlapStyle implements ILyricVisualStyle {
           startSeconds: wd.startSeconds,
           endSeconds: wd.endSeconds,
           iconId: resolveWordIcon(cleanText, resolved.primaryText),
+          magicKind: detectMagicWordEffect(cleanText),
         });
       }
 
@@ -662,14 +664,14 @@ export class SolariSplitFlapStyle implements ILyricVisualStyle {
 
     // 4. Outer tile border + mid-tile mechanical hinge seam + side hinge pins
     ctx.save();
-    drawRoundedRectPath(ctx, x + 0.5, y + 0.5, w - 1, h - 1, radius);
+    drawRoundedRectPath(ctx, x + 0.5, y + 0.5, Math.max(1, w - 1), Math.max(1, h - 1), radius);
     ctx.strokeStyle = tileBorder;
     ctx.lineWidth = cell.activeWord ? 1.25 : 0.8;
     ctx.stroke();
 
     // Mid-tile dark hinge gap
     ctx.fillStyle = '#030407';
-    ctx.fillRect(x + 1, midY - 0.85, w - 2, 1.7);
+    ctx.fillRect(x + 1, midY - 0.85, Math.max(1, w - 2), 1.7);
 
     // Subtle hinge pins on left and right seam edges
     ctx.fillStyle = isAmber ? 'rgba(245, 158, 11, 0.45)' : 'rgba(255, 255, 255, 0.25)';
@@ -802,35 +804,66 @@ export class SolariSplitFlapStyle implements ILyricVisualStyle {
       return;
     }
 
-    // 2. Compute responsive Solari board geometry strictly inside getFocalRect
-    const boardMarginX = Math.max(18, Math.round(focal.width * 0.05));
-    const boardW = Math.min(980, Math.max(240, focal.width - boardMarginX * 2));
+    // 2. Compute responsive Solari board geometry strictly inside getFocalRect & height - 24
+    const safeHeight = Math.max(120, Number.isFinite(height) ? height : 600);
+    const maxBoardH = Math.max(96, safeHeight - 24);
+    const boardMarginX = Math.max(12, Math.round(focal.width * 0.05));
+    const boardW = Math.min(980, Math.max(220, focal.width - boardMarginX * 2));
     const boardX = focal.centerX - boardW * 0.5;
-    const headerH = Math.max(44, Math.min(60, Math.round(height * 0.095)));
-    const boardPadX = Math.max(24, Math.round(boardW * 0.042));
-    const boardPadY = Math.max(14, Math.round(height * 0.024));
+    const headerH = Math.max(
+      26,
+      Math.min(60, Math.round(safeHeight * 0.095), Math.floor(maxBoardH * 0.22))
+    );
+    const boardPadX = Math.max(12, Math.round(boardW * 0.042));
+    const boardPadY = Math.max(
+      4,
+      Math.min(20, Math.round(safeHeight * 0.024), Math.floor(maxBoardH * 0.06))
+    );
+    const bottomTrim = Math.max(4, Math.min(14, Math.floor(maxBoardH * 0.04)));
 
-    const innerW = boardW - boardPadX * 2;
+    const innerW = Math.max(120, boardW - boardPadX * 2);
     const minTileW = 16;
-    const tileGap = Math.max(3, Math.round(boardW * 0.0048));
+    const tileGap = Math.max(2, Math.round(boardW * 0.0048));
     const visibleCols = Math.max(
       12,
       Math.min(GRID_COLS, Math.floor((innerW + tileGap) / (minTileW + tileGap)))
     );
-    const tileW = Math.max(14, Math.min(36, (innerW - tileGap * (visibleCols - 1)) / visibleCols));
+    const tileW = Math.max(
+      8,
+      Math.min(36, (innerW - tileGap * (visibleCols - 1)) / Math.max(1, visibleCols))
+    );
     const fontScale =
       typeof frame.fontSizeScale === 'number' && Number.isFinite(frame.fontSizeScale)
         ? frame.fontSizeScale
         : 1.0;
-    const tileH = Math.max(28, Math.min(68, Math.round(tileW * 1.48 * Math.min(1.22, Math.max(0.85, fontScale)))));
-    const rowGap = Math.max(8, Math.round(tileH * 0.24));
+
+    const maxGridH = Math.max(
+      GRID_ROWS * 10 + (GRID_ROWS - 1) * 2,
+      maxBoardH - headerH - boardPadY * 2 - bottomTrim
+    );
+    const idealTileH = Math.max(
+      22,
+      Math.min(68, Math.round(tileW * 1.48 * Math.min(1.22, Math.max(0.85, fontScale))))
+    );
+    const fittedTileH = Math.floor(maxGridH / (GRID_ROWS + (GRID_ROWS - 1) * 0.24));
+    let tileH = Math.max(12, Math.min(idealTileH, fittedTileH));
+    let rowGap = Math.max(
+      2,
+      Math.min(
+        Math.round(tileH * 0.24),
+        Math.floor((maxGridH - GRID_ROWS * tileH) / Math.max(1, GRID_ROWS - 1))
+      )
+    );
+    if (GRID_ROWS * tileH + (GRID_ROWS - 1) * rowGap > maxGridH) {
+      tileH = Math.max(10, Math.floor((maxGridH - (GRID_ROWS - 1) * rowGap) / GRID_ROWS));
+    }
 
     const gridW = visibleCols * tileW + (visibleCols - 1) * tileGap;
     const gridH = GRID_ROWS * tileH + (GRID_ROWS - 1) * rowGap;
-    const boardH = headerH + boardPadY * 2 + gridH + 14;
-    const boardY = Math.max(18, (height - boardH) * 0.5);
+    const boardH = Math.min(maxBoardH, headerH + boardPadY * 2 + gridH + bottomTrim);
+    const boardY = Math.max(12, (safeHeight - boardH) * 0.5);
     const gridStartX = boardX + (boardW - gridW) * 0.5;
-    const gridStartY = boardY + headerH + boardPadY;
+    const gridStartY = boardY + headerH + Math.max(2, (boardH - headerH - gridH) * 0.5);
 
     // 3. Draw outer Solari board chassis & departure header strip
     if (!isTransparent) {
@@ -1022,7 +1055,7 @@ export class SolariSplitFlapStyle implements ILyricVisualStyle {
         ctx.save();
         ctx.fillStyle = accentPrimary;
         ctx.globalAlpha = 0.78 + 0.22 * this.beatPulse;
-        drawRoundedRectPath(ctx, boardX + 8, rowY + 4, 3.5, tileH - 8, 2);
+        drawRoundedRectPath(ctx, boardX + 8, rowY + 4, 3.5, Math.max(4, tileH - 8), 2);
         ctx.fill();
         ctx.restore();
       }
@@ -1067,7 +1100,7 @@ export class SolariSplitFlapStyle implements ILyricVisualStyle {
             ? activeLineObj.words[frame.activeWordIndex]
             : null;
         if (activeWord) {
-          const magic = detectMagicWordEffect(activeWord.chars.join(''));
+          const magic = activeWord.magicKind;
           if (magic) {
             const spanX = gridStartX + activeStartCol * (tileW + tileGap);
             const spanW =

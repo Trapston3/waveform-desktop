@@ -112,6 +112,7 @@ export class InnerTubeParser {
         ?.playNavigationEndpoint?.watchEndpoint;
     const titleWatch = titleCol[0]?.navigationEndpoint?.watchEndpoint;
     const rowWatch = renderer?.navigationEndpoint?.watchEndpoint;
+    const musicVideoType: string = titleWatch?.watchEndpointMusicSupportedConfigs?.watchEndpointMusicConfig?.musicVideoType || overlayWatch?.watchEndpointMusicSupportedConfigs?.watchEndpointMusicConfig?.musicVideoType || rowWatch?.watchEndpointMusicSupportedConfigs?.watchEndpointMusicConfig?.musicVideoType || '';
 
     const videoId =
       titleWatch?.videoId ||
@@ -253,6 +254,7 @@ export class InnerTubeParser {
       secondaryText: durationText,
       durationText,
       durationSec,
+      musicVideoType,
       explicit: isExplicit,
       endpoint,
       browseId: rawBrowseId,

@@ -7,23 +7,48 @@ import assert from 'node:assert/strict';
 import { register } from 'node:module';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const rootDir = path.resolve(__dirname, '../..');
 
 const resolverHook = `
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+
+const require = createRequire(${JSON.stringify(pathToFileURL(path.join(rootDir, 'package.json')).href)});
+const ts = require('typescript');
+
 export async function resolve(specifier, context, nextResolve) {
   try {
     return await nextResolve(specifier, context);
   } catch (err) {
-    if (specifier.startsWith('.') && !specifier.endsWith('.ts') && !specifier.endsWith('.js') && !specifier.endsWith('.mjs')) {
-      try { return await nextResolve(specifier + '.ts', context); } catch {}
-      try { return await nextResolve(specifier + '/index.ts', context); } catch {}
+    if (specifier.startsWith('.') && !specifier.endsWith('.ts') && !specifier.endsWith('.tsx') && !specifier.endsWith('.js') && !specifier.endsWith('.mjs')) {
+      for (const suffix of ['.ts', '.tsx', '/index.ts', '/index.tsx']) {
+        try { return await nextResolve(specifier + suffix, context); } catch {}
+      }
     }
     throw err;
   }
+}
+
+export async function load(url, context, nextLoad) {
+  if (url.endsWith('.tsx')) {
+    const source = fs.readFileSync(fileURLToPath(url), 'utf8');
+    const transpiled = ts.transpileModule(source, {
+      fileName: fileURLToPath(url),
+      compilerOptions: {
+        module: ts.ModuleKind.ESNext,
+        target: ts.ScriptTarget.ES2022,
+        jsx: ts.JsxEmit.ReactJSX,
+        esModuleInterop: true,
+      },
+    });
+    return { format: 'module', shortCircuit: true, source: transpiled.outputText };
+  }
+  return nextLoad(url, context);
 }
 `;
 register(`data:text/javascript,${encodeURIComponent(resolverHook)}`, import.meta.url);
@@ -2675,6 +2700,405 @@ describe('LyricVisualizer Rendering & 12 Consolidated Visual Styles', () => {
       '[ti:Starlight]\n[00:00.00] Hello <00:00.00>world\n[00:01.00] Line two'
     );
     }
+
+    renderer.dispose();
+  });
+
+  test('Visualizer edge-case sweep: 21:9/16:9/4:3/9:16 aspect ratios, rapid track switches, long instrumental intros/outros & zero ctx.roundRect', () => {
+    const createStrictValidatingCanvas = () => {
+      const gradientMock = { addColorStop() {} };
+      const ops = [];
+      const assertFinite = (name, vals) => {
+        for (let i = 0; i < vals.length; i++) {
+          assert.ok(Number.isFinite(vals[i]), `${name} arg[${i}] must be finite (got ${vals[i]})`);
+        }
+      };
+      const ctx2d = {
+        ops,
+        fillStyle: '#000000',
+        strokeStyle: '#ffffff',
+        lineWidth: 1,
+        globalAlpha: 1,
+        font: '16px Inter, sans-serif',
+        textAlign: 'left',
+        textBaseline: 'top',
+        shadowColor: 'transparent',
+        shadowBlur: 0,
+        save() { ops.push('save'); },
+        restore() { ops.push('restore'); },
+        setTransform() { ops.push('setTransform'); },
+        translate(x, y) { assertFinite('translate', [x, y]); },
+        scale(x, y) { assertFinite('scale', [x, y]); },
+        rotate(a) { assertFinite('rotate', [a]); },
+        clearRect(x, y, w, h) { assertFinite('clearRect', [x, y, w, h]); ops.push(['clearRect', x, y, w, h]); },
+        fillRect(x, y, w, h) { assertFinite('fillRect', [x, y, w, h]); ops.push(['fillRect', x, y, w, h]); },
+        strokeRect(x, y, w, h) { assertFinite('strokeRect', [x, y, w, h]); ops.push(['strokeRect', x, y, w, h]); },
+        rect(x, y, w, h) { assertFinite('rect', [x, y, w, h]); },
+        clip() {},
+        beginPath() {},
+        closePath() {},
+        moveTo(x, y) { assertFinite('moveTo', [x, y]); },
+        lineTo(x, y) { assertFinite('lineTo', [x, y]); },
+        quadraticCurveTo(cpx, cpy, x, y) { assertFinite('quadraticCurveTo', [cpx, cpy, x, y]); },
+        bezierCurveTo(cp1x, cp1y, cp2x, cp2y, x, y) { assertFinite('bezierCurveTo', [cp1x, cp1y, cp2x, cp2y, x, y]); },
+        setLineDash() {},
+        drawImage() {},
+        arc(x, y, r, s, e) {
+          assertFinite('arc', [x, y, r, s, e]);
+          assert.ok(r >= 0, `arc radius must be >= 0 (got ${r})`);
+        },
+        ellipse(x, y, rx, ry, rot, s, e) {
+          assertFinite('ellipse', [x, y, rx, ry, rot, s, e]);
+          assert.ok(rx >= 0 && ry >= 0, `ellipse radii must be >= 0 (got rx=${rx}, ry=${ry})`);
+        },
+        fill() {},
+        stroke() {},
+        fillText(text, x, y) { assertFinite('fillText', [x, y]); ops.push(['fillText', String(text), x, y]); },
+        strokeText(text, x, y) { assertFinite('strokeText', [x, y]); },
+        createLinearGradient(x0, y0, x1, y1) { assertFinite('createLinearGradient', [x0, y0, x1, y1]); return gradientMock; },
+        createRadialGradient(x0, y0, r0, x1, y1, r1) {
+          assertFinite('createRadialGradient', [x0, y0, r0, x1, y1, r1]);
+          assert.ok(r0 >= 0 && r1 >= 0, `radialGradient radii must be >= 0 (got r0=${r0}, r1=${r1})`);
+          return gradientMock;
+        },
+        measureText(text) { return { width: String(text).length * 12 }; },
+        // Deliberately omit roundRect: any unguarded ctx.roundRect() call throws TypeError
+      };
+      return {
+        width: 1280,
+        height: 720,
+        ctx2d,
+        getContext(kind) { return kind === '2d' ? ctx2d : null; },
+      };
+    };
+
+    const ASPECT_PROFILES = [
+      { label: '21:9', w: 2560, h: 1080, inset: 0 },
+      { label: '16:9', w: 1280, h: 720, inset: 0 },
+      { label: '4:3', w: 1024, h: 768, inset: 0 },
+      { label: '9:16', w: 720, h: 1280, inset: 0 },
+      { label: 'ultra-short-21:9', w: 1280, h: 260, inset: 0 },
+      { label: 'split-sidecar', w: 920, h: 300, inset: 360 },
+    ];
+
+    const VISUALIZER_TARGETS = [
+      { styleId: 'IosTextingMotion', variationId: 'messages' },
+      { styleId: 'IosTextingMotion', variationId: 'navigation-map' },
+      { styleId: 'StarfieldShip3D', variationId: 'vaporwave' },
+      { styleId: 'SolariSplitFlap', variationId: 'departure-matte' },
+      { styleId: 'StudioDawTimeline', variationId: 'ableton-dark' },
+    ];
+
+    const longIntroOutroLyrics = {
+      providerName: 'SweepTest',
+      sourceKind: 'WordSynced',
+      lines: [
+        {
+          startSeconds: 14.0,
+          endSeconds: 18.0,
+          text: 'Neon highways stretching into golden twilight',
+          isSynthesizedWords: false,
+          words: [
+            { text: 'Neon', startSeconds: 14.0, endSeconds: 14.8 },
+            { text: 'highways', startSeconds: 14.8, endSeconds: 15.6 },
+            { text: 'stretching', startSeconds: 15.6, endSeconds: 16.4 },
+            { text: 'into', startSeconds: 16.4, endSeconds: 16.8 },
+            { text: 'golden', startSeconds: 16.8, endSeconds: 17.4 },
+            { text: 'twilight', startSeconds: 17.4, endSeconds: 18.0 },
+          ],
+        },
+        {
+          startSeconds: 19.0,
+          endSeconds: 23.0,
+          text: 'Quiet cedar creek beneath the summer moon',
+          isSynthesizedWords: false,
+          words: [
+            { text: 'Quiet', startSeconds: 19.0, endSeconds: 19.7 },
+            { text: 'cedar', startSeconds: 19.7, endSeconds: 20.4 },
+            { text: 'creek', startSeconds: 20.4, endSeconds: 21.0 },
+            { text: 'beneath', startSeconds: 21.0, endSeconds: 21.6 },
+            { text: 'the', startSeconds: 21.6, endSeconds: 22.0 },
+            { text: 'summer', startSeconds: 22.0, endSeconds: 22.5 },
+            { text: 'moon', startSeconds: 22.5, endSeconds: 23.0 },
+          ],
+        },
+      ],
+    };
+
+    const trackHighwayNight = { id: 't-hw', title: 'Midnight Highway Turbo', artist: 'Outrun', bpm: 132 };
+    const trackCountryDay = { id: 't-ct', title: 'Morning Cedar Meadow', artist: 'Folk Acoustic', bpm: 78 };
+
+    const canvas = createStrictValidatingCanvas();
+    const renderer = new LyricStageRenderer({
+      canvas,
+      palette: SAMPLE_PALETTE,
+      fontFamily: 'Inter, sans-serif',
+      motionIntensity: 'vivid',
+    });
+
+    let fakeNow = 5000;
+    for (const aspect of ASPECT_PROFILES) {
+      renderer.resize(aspect.w, aspect.h, 1);
+      renderer.setContentInsetLeft(aspect.inset);
+
+      for (const target of VISUALIZER_TARGETS) {
+        renderer.setStyle(target.styleId, target.variationId);
+        renderer.setTrackMetadata(trackHighwayNight);
+        renderer.setLyrics(longIntroOutroLyrics);
+
+        // 1. Long instrumental intro (isInstrumentalGap = true, hasLyrics = true)
+        renderer.setSyncState({
+          timeSeconds: 3.5,
+          activeLineIndex: -1,
+          activeWordIndex: -1,
+          wordProgress: 0,
+          isInstrumentalGap: true,
+          gapProgress: 0.25,
+          timeUntilNextLine: 10.5,
+          hasLyrics: true,
+          nextLineIndex: 0,
+        });
+        renderer.setAudioMetrics({
+          rmsLevel: 0.65,
+          bassEnergy: 0.72,
+          midEnergy: 0.55,
+          trebleEnergy: 0.48,
+          beatDetected: true,
+          isDownbeat: true,
+          estimatedBpm: 132,
+        });
+        fakeNow += 16.67;
+        assert.equal(
+          renderer.renderFrame(fakeNow),
+          true,
+          `${target.styleId}/${target.variationId} intro must render cleanly at ${aspect.label}`
+        );
+
+        // 2. Active vocal frame + rapid track switch mid-transition
+        renderer.setSyncState({
+          timeSeconds: 15.2,
+          activeLineIndex: 0,
+          activeWordIndex: 1,
+          wordProgress: 0.5,
+          isInstrumentalGap: false,
+          hasLyrics: true,
+        });
+        fakeNow += 16.67;
+        assert.equal(renderer.renderFrame(fakeNow), true);
+
+        renderer.setTrackMetadata(trackCountryDay);
+        renderer.setLyrics(SYNCED_LYRICS);
+        renderer.setSyncState({
+          timeSeconds: 2.2,
+          activeLineIndex: 0,
+          activeWordIndex: 2,
+          wordProgress: 0.4,
+          didSeekThisFrame: true,
+          isInstrumentalGap: false,
+          hasLyrics: true,
+        });
+        fakeNow += 16.67;
+        assert.equal(
+          renderer.renderFrame(fakeNow),
+          true,
+          `${target.styleId}/${target.variationId} rapid track switch must render cleanly at ${aspect.label}`
+        );
+
+        // 3. Long instrumental outro (isInstrumentalGap = true, hasLyrics = true, gapProgress = 1)
+        renderer.setLyrics(longIntroOutroLyrics);
+        renderer.setSyncState({
+          timeSeconds: 42.0,
+          activeLineIndex: -1,
+          activeWordIndex: -1,
+          wordProgress: 0,
+          isInstrumentalGap: true,
+          gapProgress: 1.0,
+          timeUntilNextLine: Number.POSITIVE_INFINITY,
+          hasLyrics: true,
+          lastActiveLineIndex: 1,
+          nextLineIndex: -1,
+        });
+        fakeNow += 16.67;
+        assert.equal(
+          renderer.renderFrame(fakeNow),
+          true,
+          `${target.styleId}/${target.variationId} outro must render cleanly at ${aspect.label}`
+        );
+      }
+    }
+    renderer.dispose();
+
+    // Verify Maps3DScene.reset() snaps transitionProgress immediately to 1 during Auto biome/time transitions
+    const mapsScene = new Maps3DScene();
+    const mapCanvas = createStrictValidatingCanvas();
+    const audioSample = {
+      rmsLevel: 0.5,
+      bassEnergy: 0.5,
+      midEnergy: 0.4,
+      trebleEnergy: 0.4,
+      beatDetected: false,
+      estimatedBpm: 130,
+    };
+    mapsScene.render(
+      mapCanvas.ctx2d,
+      2560,
+      1080,
+      0,
+      2560,
+      1.0,
+      0.016,
+      audioSample,
+      { ...SAMPLE_PALETTE, oklchL: 0.28, oklchH: 220 },
+      trackHighwayNight,
+      longIntroOutroLyrics,
+      'auto',
+      'auto',
+      false,
+      false
+    );
+    // Trigger Auto transition to Countryside Day
+    mapsScene.render(
+      mapCanvas.ctx2d,
+      2560,
+      1080,
+      0,
+      2560,
+      1.2,
+      0.05,
+      { ...audioSample, estimatedBpm: 76 },
+      { ...SAMPLE_PALETTE, oklchL: 0.78, oklchH: 90 },
+      trackCountryDay,
+      SYNCED_LYRICS,
+      'auto',
+      'auto',
+      false,
+      false
+    );
+    assert.equal(mapsScene.getTransitionState().active, true, 'Track switch should initiate Auto biome/time transition');
+    assert.ok(mapsScene.getTransitionState().progress < 1, 'Mid-transition progress should be < 1');
+    mapsScene.reset();
+    assert.equal(mapsScene.getTransitionState().active, false, 'Maps3DScene.reset() must end active transition');
+    assert.equal(mapsScene.getTransitionState().progress, 1, 'Maps3DScene.reset() must snap transition progress to 1');
+    assert.equal(mapsScene.getEnvironment().transitionProgress, 1, 'Maps3DScene.reset() must snap env.transitionProgress to 1');
+    mapsScene.dispose();
+
+    // Static check: zero ctx.roundRect across all 5 audited visualizer files
+    const auditedFiles = [
+      'src/lyricVisualizer/rendering/maps3dScene.ts',
+      'src/lyricVisualizer/rendering/styles/iosTextingMotion.ts',
+      'src/lyricVisualizer/rendering/ship3dScene.ts',
+      'src/lyricVisualizer/rendering/styles/solariSplitFlap.ts',
+      'src/lyricVisualizer/rendering/styles/studioDawTimeline.ts',
+    ];
+    for (const rel of auditedFiles) {
+      const src = readFileSync(path.join(rootDir, rel), 'utf8');
+      assert.equal(src.includes('.roundRect('), false, `${rel} must never invoke ctx.roundRect`);
+    }
+
+    // Verify SolariSplitFlap vertical board budget fits strictly inside height - 24 on ultra-short 21:9 & split-sidecar
+    const solariCanvas = createStrictValidatingCanvas();
+    let maxStrokeRectH = 0;
+    const solariHitRects = [];
+    const origMoveTo = solariCanvas.ctx2d.moveTo.bind(solariCanvas.ctx2d);
+    const origLineTo = solariCanvas.ctx2d.lineTo.bind(solariCanvas.ctx2d);
+    let minY = Infinity;
+    let maxY = -Infinity;
+    solariCanvas.ctx2d.moveTo = (x, y) => {
+      origMoveTo(x, y);
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    };
+    solariCanvas.ctx2d.lineTo = (x, y) => {
+      origLineTo(x, y);
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    };
+    const solariRenderer = new LyricStageRenderer({
+      canvas: solariCanvas,
+      styleId: 'SolariSplitFlap',
+      palette: SAMPLE_PALETTE,
+    });
+    for (const dim of [
+      { w: 1280, h: 260, inset: 0 },
+      { w: 920, h: 280, inset: 360 },
+      { w: 2560, h: 1080, inset: 0 },
+    ]) {
+      minY = Infinity;
+      maxY = -Infinity;
+      solariRenderer.resize(dim.w, dim.h, 1);
+      solariRenderer.setContentInsetLeft(dim.inset);
+      solariRenderer.setLyrics(SYNCED_LYRICS);
+      solariRenderer.setSyncState({ timeSeconds: 2.0, activeLineIndex: 0, activeWordIndex: 1, wordProgress: 0.5 });
+      assert.equal(solariRenderer.renderFrame(6500), true);
+      maxStrokeRectH = maxY - minY;
+      assert.ok(
+        minY >= 11 && maxY <= dim.h - 11 && maxStrokeRectH <= dim.h - 22,
+        `SolariSplitFlap board must fit within height-24 at ${dim.w}x${dim.h} (minY=${minY.toFixed(1)}, maxY=${maxY.toFixed(1)}, span=${maxStrokeRectH.toFixed(1)})`
+      );
+    }
+    void solariHitRects;
+    solariRenderer.dispose();
+  });
+
+  test('stampLrcLineMonotonic clamps tap-sync timestamps monotonically (>= maxPrevMs + 10, >= 0)', async () => {
+    const { stampLrcLineMonotonic } = await import('../../src/ui/common/LrcEditorModal.tsx');
+
+    // Negative position clamps to 00:00.00
+    const neg = stampLrcLineMonotonic('First line\nSecond line', 0, -450);
+    assert.equal(neg.stampedMs, 0);
+    assert.equal(neg.nextText, '[00:00.00] First line\nSecond line');
+
+    // Out-of-order / rapid tap on line 1 clamps to maxPrevMs + 10
+    const raw = '[00:05.00] First line\n\nSecond line\nThird line';
+    const rapid = stampLrcLineMonotonic(raw, 2, 4200);
+    assert.equal(rapid.stampedMs, 5010);
+    assert.equal(rapid.nextText, '[00:05.00] First line\n\n[00:05.01] Second line\nThird line');
+
+    // Rapid tap on line 3 with equal timestamp clamps to 5020
+    const equalTap = stampLrcLineMonotonic(rapid.nextText, 3, 5010);
+    assert.equal(equalTap.stampedMs, 5020);
+    assert.equal(
+      equalTap.nextText,
+      '[00:05.00] First line\n\n[00:05.01] Second line\n[00:05.02] Third line'
+    );
+
+    // Forward timestamp beyond previous lines is preserved verbatim
+    const forward = stampLrcLineMonotonic(equalTap.nextText, 3, 12340);
+    assert.equal(forward.stampedMs, 12340);
+    assert.equal(
+      forward.nextText,
+      '[00:05.00] First line\n\n[00:05.01] Second line\n[00:12.34] Third line'
+    );
+  });
+
+  test('LyricStageRenderer.spawnReaction enforces 80ms burst cooldown once active count >= 19', () => {
+    const canvas = createMockCanvas();
+    const renderer = new LyricStageRenderer({ canvas });
+    renderer.resize(1280, 720, 1);
+
+    // First 19 rapid bursts at t=1000ms fill cleanly up to threshold (floor(24 * 0.8) = 19)
+    for (let i = 0; i < 19; i++) {
+      renderer.spawnReaction('🔥', 1000);
+    }
+    assert.equal(renderer.getActiveReactionCount(), 19, 'Should accept reactions up to threshold 19');
+
+    // Burst spam within 80ms window (1010..1075ms) must be dropped without thrashing slots
+    for (let ms = 1010; ms <= 1075; ms += 10) {
+      renderer.spawnReaction('🚀', ms);
+    }
+    assert.equal(
+      renderer.getActiveReactionCount(),
+      19,
+      'Burst reactions within 80ms cooldown at active >= 19 must be ignored'
+    );
+
+    // Once >= 80ms elapses (1080ms), next reaction is accepted cleanly
+    renderer.spawnReaction('✨', 1080);
+    assert.equal(renderer.getActiveReactionCount(), 20, 'Reaction after 80ms cooldown should spawn');
+
+    // Immediate follow-up within 80ms of 1080ms is again guarded
+    renderer.spawnReaction('❤️', 1120);
+    assert.equal(renderer.getActiveReactionCount(), 20, 'Subsequent burst within 80ms must be guarded');
 
     renderer.dispose();
   });

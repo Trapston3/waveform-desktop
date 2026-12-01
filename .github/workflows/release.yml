@@ -2,9 +2,14 @@ name: Build & Release Windows Desktop
 
 on:
   push:
-    tags:
-      - 'v*.*.*'
+    tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "Publish release artifacts to GitHub Releases"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -13,7 +18,6 @@ jobs:
   build-windows:
     name: Build Windows NSIS Setup & Portable (.exe)
     runs-on: windows-latest
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -21,20 +25,39 @@ jobs:
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: '22'
-          cache: 'npm'
+          node-version: "22"
+          cache: npm
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Cache Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            native/target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+
       - name: Install dependencies
         run: npm ci
+
+      - name: Test Rust workspace
+        run: npm run test:rust
 
       - name: Build Rust native core
         run: npm run build:rust
 
-      - name: Run Rust native core unit tests
-        run: cargo test --manifest-path native/waveform-core/Cargo.toml
+      - name: Verify native build and 7-Zip
+        shell: pwsh
+        run: |
+          $required = @('native/waveform-core/waveform-core.win32-x64-msvc.node', 'node_modules/7zip-bin/win/x64/7za.exe')
+          foreach ($file in $required) {
+            if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Required build file missing: $file" }
+          }
 
       - name: Run TypeScript typecheck
         run: npm run typecheck
@@ -42,10 +65,25 @@ jobs:
       - name: Run test suite
         run: npm test
 
+      - name: Run targeted release unit tests
+        run: node --test tests/unit/discord_rpc.test.mjs tests/unit/installer_diff_manifest.test.mjs tests/unit/lyric_visualizer_core.test.mjs tests/unit/lyric_visualizer_styles.test.mjs tests/unit/lyrics_waterfall_and_plain.test.mjs tests/unit/m2_challenger_autoeq_sync_stress.test.mjs tests/unit/party_sync_controller.test.mjs tests/unit/settings_dynamic_accent_replay.test.mjs tests/unit/rust_native_core.test.mjs tests/unit/app_updater.test.mjs
+
       - name: Build Windows Setup & Portable executables
         run: npm run dist:win
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Generate release checksums
+        run: node scripts/generate-checksums.mjs
+
+      - name: Verify release artifacts
+        shell: pwsh
+        run: |
+          $patterns = @('WaveForm-Setup-*.exe', 'WaveForm-Setup-*.exe.blockmap', 'WaveForm-Portable-*.exe', 'WaveForm-AppPatch-*.zip', 'install-manifest.tsv', 'latest.yml', 'SHA256SUMS.txt')
+          foreach ($pattern in $patterns) {
+            if (-not (Get-ChildItem -Path 'release' -Filter $pattern -File -ErrorAction SilentlyContinue | Select-Object -First 1)) { throw "Required release artifact missing: release/$pattern" }
+          }
+
+      - name: Verify Electron updater ASAR contents
+        run: node tests/verify_updater_electron_asar.cjs
 
       - name: Upload build artifacts to workflow run
         uses: actions/upload-artifact@v4
@@ -53,6 +91,7 @@ jobs:
           name: waveform-windows-x64
           path: |
             release/WaveForm-Setup-*.exe
+            release/WaveForm-Setup-*.exe.blockmap
             release/WaveForm-Portable-*.exe
             release/WaveForm-AppPatch-*.zip
             release/install-manifest.tsv
@@ -61,14 +100,26 @@ jobs:
           if-no-files-found: error
 
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          generate_release_notes: true
-          files: |
-            release/WaveForm-Setup-*.exe
-            release/WaveForm-Portable-*.exe
-            release/WaveForm-AppPatch-*.zip
-            release/install-manifest.tsv
-            release/latest.yml
-            release/SHA256SUMS.txt
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_release == true
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ($env:GITHUB_REF -like 'refs/tags/v*') { $tag = $env:GITHUB_REF_NAME }
+          else {
+            $version = node -p "require('./package.json').version"
+            $tag = "v$version"
+          }
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            if ($tag -match '-') { gh release edit $tag --prerelease }
+          } else {
+            $createArgs = @('release', 'create', $tag, '--title', $tag, '--generate-notes')
+            if ($tag -match '-') { $createArgs += '--prerelease' }
+            gh @createArgs
+            if ($LASTEXITCODE -ne 0) { throw "Failed to create GitHub release for $tag" }
+          }
+          $assetPatterns = @('WaveForm-Setup-*.exe', 'WaveForm-Setup-*.exe.blockmap', 'WaveForm-Portable-*.exe', 'WaveForm-AppPatch-*.zip', 'install-manifest.tsv', 'latest.yml', 'SHA256SUMS.txt')
+          $assets = foreach ($pattern in $assetPatterns) { Get-ChildItem -Path 'release' -Filter $pattern -File | ForEach-Object { $_.FullName } }
+          gh release upload $tag @assets --clobber
+          if ($LASTEXITCODE -ne 0) { throw "Failed to upload release assets for $tag" }

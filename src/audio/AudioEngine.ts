@@ -1182,10 +1182,15 @@ export class AudioEngine {
   private outputDeviceSubscribers = new Set<(dev: { deviceId: string; label: string }) => void>();
   private cachedWaveforms = new Map<string, Float32Array>();
 
+  private static readonly DEVICE_CHANGE_DEBOUNCE_MS = 350;
+
   public currentOutputDeviceId = 'default';
   public currentOutputDeviceLabel = 'System Default Output';
   private deviceChangeListener: (() => void) | null = null;
   private deviceChangeTimer: ReturnType<typeof setTimeout> | null = null;
+  private deviceSwitchToken = 0;
+  private autoEqApplyToken = 0;
+  private autoEqLoadToken = 0;
 
   /** Zero-allocation persistent buffer for 32-band visualizer dispatch */
   private readonly liveEnergyBuffer = new Float32Array(32);
@@ -2192,6 +2197,7 @@ export class AudioEngine {
    * Query and load AutoEQ headphone profile (accepts profile name/id, AutoEqProfile object, or null/'' to bypass)
    */
   async loadAutoEqProfile(profileOrName: string | AutoEqProfile | null): Promise<boolean> {
+    const token = ++this.autoEqLoadToken;
     if (
       !profileOrName ||
       (typeof profileOrName === 'string' && !profileOrName.trim())
@@ -2206,6 +2212,10 @@ export class AudioEngine {
       typeof profileOrName === 'string'
         ? await AutoEqLoader.findProfile(profileOrName)
         : profileOrName;
+
+    if (token !== this.autoEqLoadToken) {
+      return false;
+    }
 
     if (!profile) {
       this.autoEqProfile = null;
@@ -2381,6 +2391,15 @@ export class AudioEngine {
     this.playbackState = 'IDLE';
   }
 
+  public getAudioOutputLatencySeconds(): number {
+    if (!this.ctx) return 0;
+    const rawOut = Number((this.ctx as any).outputLatency);
+    const rawBase = Number((this.ctx as any).baseLatency);
+    const outLat = Number.isFinite(rawOut) && rawOut > 0 ? rawOut : 0;
+    const baseLat = Number.isFinite(rawBase) && rawBase > 0 ? rawBase : 0;
+    return Math.max(0, Math.min(0.75, outLat + baseLat));
+  }
+
   public async getOutputDevices(): Promise<Array<{ deviceId: string; label: string }>> {
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.enumerateDevices) {
       return [{ deviceId: 'default', label: 'System Default Output' }];
@@ -2400,10 +2419,12 @@ export class AudioEngine {
   }
 
   public async setOutputDevice(deviceId: string, label?: string): Promise<boolean> {
+    const token = ++this.deviceSwitchToken;
     const safeId = (deviceId || '').trim() || 'default';
     let resolvedLabel = (label || '').trim();
     if (!resolvedLabel) {
       const list = await this.getOutputDevices();
+      if (token !== this.deviceSwitchToken) return false;
       resolvedLabel =
         list.find((d) => d.deviceId === safeId)?.label ||
         (safeId === 'default' ? 'System Default Output' : safeId);
@@ -2422,6 +2443,7 @@ export class AudioEngine {
     } catch {
       // Non-fatal if AudioContext.setSinkId unavailable or denied in sandbox
     }
+    if (token !== this.deviceSwitchToken) return false;
 
     for (const deck of [this.deckA, this.deckB]) {
       const elAny = deck?.audioElement as any;
@@ -2431,6 +2453,7 @@ export class AudioEngine {
         } catch {
           // Ignore per-element setSinkId rejection
         }
+        if (token !== this.deviceSwitchToken) return false;
       }
     }
 
@@ -2469,7 +2492,9 @@ export class AudioEngine {
       }
       this.deviceChangeTimer = setTimeout(async () => {
         this.deviceChangeTimer = null;
+        const token = ++this.deviceSwitchToken;
         const list = await this.getOutputDevices();
+        if (token !== this.deviceSwitchToken) return;
         const exact = list.find((d) => d.deviceId === this.currentOutputDeviceId);
         if (exact) {
           if (exact.label !== this.currentOutputDeviceLabel) {
@@ -2478,11 +2503,11 @@ export class AudioEngine {
           return;
         }
         // Active output device unplugged -> cleanly fall back to default output & re-evaluate AutoEQ
-        const fallback = list.find((d) => d.deviceId === 'default') || list[0];
-        if (fallback) {
-          await this.setOutputDevice(fallback.deviceId, fallback.label);
-        }
-      }, 220);
+        const fallback =
+          list.find((d) => d.deviceId === 'default') ||
+          list[0] || { deviceId: 'default', label: 'System Default Output' };
+        await this.setOutputDevice(fallback.deviceId, fallback.label);
+      }, AudioEngine.DEVICE_CHANGE_DEBOUNCE_MS);
     };
 
     this.deviceChangeListener = handleDeviceRefresh;
@@ -2524,6 +2549,7 @@ export class AudioEngine {
     matchedBinding: DeviceAutoEqProfileBinding | null;
     reason: 'matched' | 'fallback' | 'bypassed';
   }> {
+    const token = ++this.autoEqApplyToken;
     const deviceKey = normalizeAudioDeviceKey(device);
     const deviceLabel =
       (device.label || '').trim() || (device.deviceId || '').trim() || 'Audio Output';
@@ -2533,12 +2559,32 @@ export class AudioEngine {
       const resolved =
         (await AutoEqLoader.findProfile(hit.binding.name)) ||
         (await AutoEqLoader.findProfile(hit.binding.profileId));
+      if (token !== this.autoEqApplyToken) {
+        return {
+          applied: false,
+          profileName: this.autoEqProfile?.name ?? null,
+          deviceKey,
+          deviceLabel,
+          matchedBinding: null,
+          reason: 'bypassed',
+        };
+      }
       if (resolved) {
         const appliedProfile: AutoEqProfile =
           typeof hit.binding.preampDb === 'number' && Number.isFinite(hit.binding.preampDb)
             ? { ...resolved, preampGainDb: hit.binding.preampDb }
             : resolved;
         await this.loadAutoEqProfile(appliedProfile);
+        if (token !== this.autoEqApplyToken) {
+          return {
+            applied: false,
+            profileName: this.autoEqProfile?.name ?? null,
+            deviceKey,
+            deviceLabel,
+            matchedBinding: null,
+            reason: 'bypassed',
+          };
+        }
         return {
           applied: true,
           profileName: appliedProfile.name,
@@ -2552,6 +2598,16 @@ export class AudioEngine {
 
     if (fallbackProfileName && fallbackProfileName.trim()) {
       const ok = await this.loadAutoEqProfile(fallbackProfileName);
+      if (token !== this.autoEqApplyToken) {
+        return {
+          applied: false,
+          profileName: this.autoEqProfile?.name ?? null,
+          deviceKey,
+          deviceLabel,
+          matchedBinding: null,
+          reason: 'bypassed',
+        };
+      }
       if (ok && this.autoEqProfile) {
         return {
           applied: true,
@@ -2562,6 +2618,17 @@ export class AudioEngine {
           reason: 'fallback',
         };
       }
+    }
+
+    if (token !== this.autoEqApplyToken) {
+      return {
+        applied: false,
+        profileName: this.autoEqProfile?.name ?? null,
+        deviceKey,
+        deviceLabel,
+        matchedBinding: null,
+        reason: 'bypassed',
+      };
     }
 
     await this.loadAutoEqProfile(null);

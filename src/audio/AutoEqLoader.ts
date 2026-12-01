@@ -27,6 +27,8 @@ export function normalizeAudioDeviceKey(device: AudioDeviceDescriptor): string {
   if (rawLabel) {
     const cleaned = rawLabel
       .replace(/^(?:default|communications)\s*[-–—:]\s*/i, '')
+      .replace(/^\d+\s*[-–—]\s*/, '')
+      .replace(/\(\s*\d+\s*[-–—]\s*/g, '(')
       .replace(/\s+/g, ' ')
       .trim()
       .toLowerCase();

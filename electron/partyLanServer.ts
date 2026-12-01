@@ -187,6 +187,8 @@ interface ConnectedClient {
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 const MAX_FRAME_BYTES = 2 * 1024 * 1024; // 2 MB cap per frame
+const LAN_REACTION_MAX_PER_WINDOW = 5;
+const LAN_REACTION_WINDOW_MS = 3000;
 
 export function discoverLanIpv4Addresses(): string[] {
   const nets = os.networkInterfaces();
@@ -274,6 +276,7 @@ export class PartyLanServer {
   private port: number | null = null;
   private controlMode: LanControlMode = 'host-only';
   private seq = 0;
+  private reactionWindows = new Map<string, number[]>();
 
   private playback: LanPartyPlayback = {
     isPlaying: false,
@@ -303,6 +306,7 @@ export class PartyLanServer {
     this.hostToken = randomBytes(16).toString('hex');
     this.controlMode = options.controlMode === 'collaborative' ? 'collaborative' : 'host-only';
     this.seq = 0;
+    this.reactionWindows.clear();
     this.playback = {
       isPlaying: false,
       positionMs: 0,
@@ -358,6 +362,7 @@ export class PartyLanServer {
       this.closeClient(client, 1001, 'Host closed room');
     }
     this.clients.clear();
+    this.reactionWindows.clear();
 
     if (this.server) {
       const srv = this.server;
@@ -651,6 +656,7 @@ export class PartyLanServer {
       case 'reaction': {
         const emoji = typeof msg.emoji === 'string' ? msg.emoji.trim().slice(0, 16) : '';
         if (!emoji) return;
+        if (!this.allowLanReaction(client.id)) return;
         this.broadcastJson({
           type: 'reaction',
           reaction: {
@@ -782,6 +788,19 @@ export class PartyLanServer {
     }
   }
 
+  private allowLanReaction(clientId: string, now = Date.now()): boolean {
+    const cutoff = now - LAN_REACTION_WINDOW_MS;
+    const prev = this.reactionWindows.get(clientId);
+    const active = prev ? prev.filter((ts) => ts > cutoff) : [];
+    if (active.length >= LAN_REACTION_MAX_PER_WINDOW) {
+      this.reactionWindows.set(clientId, active);
+      return false;
+    }
+    active.push(now);
+    this.reactionWindows.set(clientId, active);
+    return true;
+  }
+
   private buildMembersList(): LanPartyMember[] {
     const nowIso = new Date().toISOString();
     return Array.from(this.clients.values()).map((c) => ({
@@ -796,6 +815,16 @@ export class PartyLanServer {
 
   private buildSnapshot(): Record<string, unknown> {
     const members = this.buildMembersList();
+    const hydratedQueue: LanPartyQueue = {
+      currentIndex: typeof this.queue.currentIndex === 'number' ? this.queue.currentIndex : 0,
+      tracks: Array.isArray(this.queue.tracks)
+        ? this.queue.tracks.map((t) => ({
+            ...t,
+            upvotes: getLanTrackVotes(t),
+            upvotedBy: Array.isArray(t.upvotedBy) ? [...t.upvotedBy] : [],
+          }))
+        : [],
+    };
     return {
       partyCode: this.partyCode,
       roomId: this.partyCode,
@@ -809,7 +838,7 @@ export class PartyLanServer {
       participants: members,
       members,
       playback: { ...this.playback },
-      queue: { ...this.queue },
+      queue: hydratedQueue,
       revision: this.seq,
     };
   }

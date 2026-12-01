@@ -519,6 +519,7 @@ export class LyricClipExporter {
   private captureCtx: CanvasRenderingContext2D | null = null;
   private recorder: MediaRecorder | null = null;
   private captureStream: MediaStream | null = null;
+  private clonedAudioTracks: MediaStreamTrack[] = [];
   private rafId: number | null = null;
   private progressTimerId: ReturnType<typeof setInterval> | null = null;
 
@@ -655,6 +656,12 @@ export class LyricClipExporter {
       clearInterval(this.progressTimerId);
       this.progressTimerId = null;
     }
+    if (this.recorder) {
+      this.recorder.ondataavailable = null;
+      this.recorder.onerror = null;
+      this.recorder.onstop = null;
+      this.recorder = null;
+    }
     if (this.captureStream) {
       const tracks = this.captureStream.getVideoTracks();
       for (let i = 0; i < tracks.length; i++) {
@@ -666,7 +673,16 @@ export class LyricClipExporter {
       }
       this.captureStream = null;
     }
-    this.recorder = null;
+    if (this.clonedAudioTracks.length > 0) {
+      for (let i = 0; i < this.clonedAudioTracks.length; i++) {
+        try {
+          this.clonedAudioTracks[i].stop();
+        } catch {
+          // ignore
+        }
+      }
+      this.clonedAudioTracks = [];
+    }
     this.captureCanvas = null;
     this.captureCtx = null;
     this.rejectPending = null;
@@ -737,11 +753,17 @@ export class LyricClipExporter {
     }
     const wantAudio = this.options.includeAudio !== false;
     const rawAudioTracks = wantAudio ? (this.options.audioStream?.getAudioTracks() ?? []) : [];
+    const clonedAudioTracks: MediaStreamTrack[] = [];
     for (const at of rawAudioTracks) {
-      combinedStream.addTrack(at);
+      const trackToAdd = typeof at.clone === 'function' ? at.clone() : at;
+      if (trackToAdd !== at) {
+        clonedAudioTracks.push(trackToAdd);
+      }
+      combinedStream.addTrack(trackToAdd);
     }
     const audioIncluded = rawAudioTracks.length > 0;
     this.captureStream = combinedStream;
+    this.clonedAudioTracks = clonedAudioTracks;
 
     const picked = resolveClipMimeType(audioIncluded, this.options.preferredContainer ?? 'auto');
     let mimeType = picked.mimeType;

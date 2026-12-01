@@ -1839,11 +1839,11 @@ export class IosTextingMotionStyle implements ILyricVisualStyle {
     const routeProgress = clamp01(frame.timeSeconds / Math.max(1, totalDurSec));
 
     const pillW = isPortrait
-      ? Math.min(focalWidth - padOuter * 2, Math.max(260, Math.round(focalWidth * 0.9)))
-      : Math.min(336, Math.max(236, focalWidth - 48));
-    const pillH = Math.round(54 * hudScale);
+      ? Math.max(180, Math.min(Math.max(180, focalWidth - padOuter * 2), Math.max(260, Math.round(focalWidth * 0.9))))
+      : Math.max(180, Math.min(336, Math.max(236, focalWidth - 48)));
+    const pillH = Math.max(40, Math.round(54 * hudScale));
     const pillX = isPortrait ? focalLeft + (focalWidth - pillW) * 0.5 : focalLeft + 24;
-    const pillY = height - padOuter - pillH;
+    const pillY = Math.max(8, height - padOuter - pillH);
 
     const pillBgR = Math.round(26 * nightW + 36 * sunsetW + 255 * dayW);
     const pillBgG = Math.round(30 * nightW + 28 * sunsetW + 255 * dayW);
@@ -1928,7 +1928,7 @@ export class IosTextingMotionStyle implements ILyricVisualStyle {
       255 * (1 - dayW) + 23 * dayW
     )}, ${Math.round(255 * (1 - dayW) + 42 * dayW)}, ${badgeBgA})`;
     ctx.beginPath();
-    ctx.arc(badgeCx, badgeCy, Math.round(12 * hudScale) + beatLift * 1.2, 0, Math.PI * 2);
+    ctx.arc(badgeCx, badgeCy, Math.max(4, Math.round(12 * hudScale) + beatLift * 1.2), 0, Math.PI * 2);
     ctx.fill();
 
     ctx.strokeStyle = `rgb(${Math.round(226 * (1 - dayW) + 51 * dayW)}, ${Math.round(
@@ -1944,7 +1944,7 @@ export class IosTextingMotionStyle implements ILyricVisualStyle {
     ctx.stroke();
 
     // Slim Apple-blue route progress hairline inside bottom of telemetry card
-    const barW = pillW - Math.round(32 * hudScale);
+    const barW = Math.max(24, pillW - Math.round(32 * hudScale));
     const barX = pillX + Math.round(16 * hudScale);
     const barY = pillY + pillH - 5;
     ctx.fillStyle = `rgba(${Math.round(255 * (1 - dayW) + 15 * dayW)}, ${Math.round(

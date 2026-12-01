@@ -141,6 +141,9 @@ export const RightSidecar: React.FC<RightSidecarProps> = memo(({
   } = useQueueStore();
   const createPlaylistWithSongs = useLibraryStore((s) => s.createPlaylistWithSongs);
   const { lyricsData, isLoading, fetchLyricsForTrack } = useLyricsStore();
+  const pinnedProvider = useLyricsStore(
+    (s) => ((s as unknown as { pinnedProvider?: string | null }).pinnedProvider ?? null)
+  );
 
   useEffect(() => {
     fetchLyricsForTrack(activeTrack);
@@ -354,6 +357,35 @@ export const RightSidecar: React.FC<RightSidecarProps> = memo(({
                 className="h-full"
               />
             </div>
+            {lyricsData?.provider && (
+              <div
+                data-testid="sidecar-lyrics-provider-badge"
+                className="flex items-center justify-between gap-2 px-4 py-1.5 border-t border-[var(--glass-border-subtle)] bg-black/20 text-[10px] text-[var(--color-on-surface-variant)] shrink-0"
+              >
+                <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                      lyricsData.isSynced !== false &&
+                      lyricsData.type !== 'UNSYNCED' &&
+                      lyricsData.syncType !== 'plain'
+                        ? 'bg-emerald-400'
+                        : 'bg-white/40'
+                    }`}
+                  />
+                  <span className="truncate font-medium text-white/75">{lyricsData.provider}</span>
+                </span>
+                <span className="shrink-0 font-mono text-[9px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/10 text-white/70">
+                  {lyricsData.syncType === 'word' || lyricsData.type === 'SYLLABLE_SYNCED'
+                    ? 'Word Sync'
+                    : lyricsData.isSynced !== false &&
+                      lyricsData.type !== 'UNSYNCED' &&
+                      lyricsData.syncType !== 'plain'
+                    ? 'Line Sync'
+                    : 'Plain'}
+                  {pinnedProvider ? ' · Pinned' : ''}
+                </span>
+              </div>
+            )}
           </div>
         )}
 

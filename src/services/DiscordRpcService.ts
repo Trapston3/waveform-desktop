@@ -13,6 +13,88 @@ export type DiscordDisplayFormat =
   | 'song_title'
   | 'artist'
   | 'waveform';
+export type DiscordPresenceMode = 'playing' | 'paused' | 'browsing' | 'idle';
+
+export const DISCORD_PAUSE_TO_BROWSING_MS = 120_000;
+export const DISCORD_IDLE_CLEAR_MS = 300_000;
+export const DISCORD_MIN_UPDATE_INTERVAL_MS = 1_500;
+
+export function evaluateDiscordPresenceState(input: {
+  enabled: boolean;
+  hasTrack: boolean;
+  isPlaying: boolean;
+  pausedDurationMs: number;
+  idleDurationMs: number;
+  windowHiddenAndIdle: boolean;
+}): DiscordPresenceMode {
+  if (!input.enabled) return 'idle';
+  if (input.hasTrack && input.isPlaying) return 'playing';
+  if (input.idleDurationMs >= DISCORD_IDLE_CLEAR_MS || input.windowHiddenAndIdle) {
+    return 'idle';
+  }
+  if (!input.hasTrack || input.pausedDurationMs >= DISCORD_PAUSE_TO_BROWSING_MS) {
+    return 'browsing';
+  }
+  return 'paused';
+}
+
+export function formatDiscordTimestamp(ms: number): string {
+  const seconds = Math.floor(Math.max(0, Number.isFinite(ms) ? ms : 0) / 1000);
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  const s = seconds % 60;
+  return h
+    ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+    : `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+export function formatDiscordPausedBar(
+  positionMs: number,
+  durationMs: number,
+  width = 8
+): string {
+  const pos = Math.max(0, Number.isFinite(positionMs) ? positionMs : 0);
+  if (!(durationMs > 0)) {
+    return `⏸ Paused · ${formatDiscordTimestamp(pos)}`;
+  }
+  const size = Math.max(1, Math.floor(width));
+  const clampedPos = Math.min(durationMs, pos);
+  const filled =
+    size <= 1
+      ? 0
+      : Math.min(size - 1, Math.max(0, Math.floor((clampedPos / durationMs) * (size - 1))));
+  const remaining = Math.max(0, size - 1 - filled);
+  return `⏸ Paused · ${formatDiscordTimestamp(clampedPos)} ${'━'.repeat(filled)}●${'━'.repeat(remaining)} ${formatDiscordTimestamp(durationMs)}`;
+}
+
+export function mapNavigationToBrowsingText(
+  target: any,
+  modals?: { isSettingsOpen?: boolean; isEqualizerOpen?: boolean; inPartyRoom?: boolean }
+): string {
+  if (
+    modals?.isSettingsOpen ||
+    modals?.isEqualizerOpen ||
+    (target?.type === 'tab' && target.tab === 'equalizer')
+  ) {
+    return 'Tuning audio & settings';
+  }
+  if (
+    modals?.inPartyRoom ||
+    (target?.type === 'tab' &&
+      target.tab === 'library' &&
+      /radio|party/i.test(String(target.subView || '')))
+  ) {
+    return 'In Listen Together';
+  }
+  if (target?.type === 'tab' && target.tab === 'search') return 'Exploring the catalogue';
+  if (target?.type === 'tab' && (target.tab === 'home' || target.tab === 'explore')) {
+    return 'Browsing recommendations';
+  }
+  if (target?.type === 'tab' && target.tab === 'library') return 'Browsing the library';
+  if (target?.type === 'release') return 'Exploring an album';
+  if (target?.type === 'artist') return 'Exploring an artist';
+  return 'Browsing recommendations';
+}
 
 export interface DiscordRpcActivity {
   type: 2;
@@ -22,9 +104,9 @@ export interface DiscordRpcActivity {
   timestamps?: { start?: number; end?: number };
   assets: {
     large_image: string;
-    large_text: string;
-    small_image: string;
-    small_text: string;
+    large_text?: string;
+    small_image?: string;
+    small_text?: string;
   };
   buttons?: Array<{ label: string; url: string }>;
   instance?: boolean;
@@ -42,6 +124,8 @@ export interface DiscordRpcConfig {
 }
 
 export interface DiscordActivityInput {
+  presenceMode?: DiscordPresenceMode;
+  browsingText?: string | null;
   videoId?: string;
   title?: string;
   artist?: string;
@@ -199,6 +283,35 @@ function isNonLocalTrack(input: DiscordActivityInput): boolean {
   return /^[A-Za-z0-9_-]{4,64}$/.test(vid);
 }
 
+function buildDiscordButtons(
+  input: DiscordActivityInput,
+  includeTrackLink: boolean
+): Array<{ label: string; url: string }> {
+  const buttons: Array<{ label: string; url: string }> = [];
+  const partyCode = typeof input.partyCode === 'string' ? input.partyCode.trim() : '';
+  if (partyCode) {
+    const partyUrl =
+      typeof input.partyUrl === 'string' && input.partyUrl.startsWith('https://')
+        ? input.partyUrl
+        : `${GET_WAVEFORM_URL}?party=${encodeURIComponent(partyCode)}`;
+    buttons.push({
+      label: clampDiscord(`Listen Together (${partyCode})`, 2, 32),
+      url: partyUrl,
+    });
+  }
+  if (includeTrackLink && isNonLocalTrack(input) && input.videoId) {
+    buttons.push({
+      label: 'Listen on YouTube Music',
+      url: `https://music.youtube.com/watch?v=${encodeURIComponent(input.videoId)}`,
+    });
+  }
+  buttons.push({
+    label: 'Get WaveForm',
+    url: GET_WAVEFORM_URL,
+  });
+  return buttons.slice(0, 2);
+}
+
 export function buildDiscordActivityPayload(
   input: DiscordActivityInput,
   options: {
@@ -216,19 +329,52 @@ export function buildDiscordActivityPayload(
   const showButtons = options.showButtons !== false;
   const includeStatusDisplayType = options.includeStatusDisplayType !== false;
 
-  const statusDisplayType: 0 | 1 | 2 =
-    format === 'waveform' ? 0 : format === 'artist' ? 1 : 2;
+  const mode: DiscordPresenceMode =
+    input.presenceMode ?? (input.isPlaying ? 'playing' : 'paused');
+
+  if (mode === 'browsing') {
+    const browsingDetails = clampDiscord(
+      input.browsingText || 'Browsing recommendations',
+      2,
+      128
+    );
+    const activity: DiscordRpcActivity = {
+      type: 2,
+      ...(includeStatusDisplayType ? { status_display_type: 0 as const } : {}),
+      details: browsingDetails,
+      state: 'WaveForm Desktop',
+      assets: {
+        large_image: 'waveform_logo',
+        large_text: 'WaveForm Desktop',
+      },
+      instance: false,
+    };
+    if (showButtons) {
+      activity.buttons = buildDiscordButtons(input, false);
+    }
+    return activity;
+  }
+
+  const isPlayingMode = mode === 'playing';
+  const statusDisplayType: 0 | 1 | 2 = !isPlayingMode
+    ? 0
+    : format === 'waveform'
+    ? 0
+    : format === 'artist'
+    ? 1
+    : 2;
 
   const title = (input.title || 'WaveForm').trim() || 'WaveForm';
   const artist = (input.artist || 'Unknown Artist').trim() || 'Unknown Artist';
-  const isPlaying = Boolean(input.isPlaying);
   const rawDurSec =
     typeof input.durationSec === 'number' && input.durationSec > 0
       ? input.durationSec
       : typeof input.durationMs === 'number' && input.durationMs > 0
       ? input.durationMs / 1000
       : 0;
+  const durMs = Math.round(rawDurSec * 1000);
   const posSec = Math.max(0, (Number(input.positionMs) || 0) / 1000);
+  const posMs = Math.round(posSec * 1000);
   const safeSpeed =
     typeof input.playbackSpeed === 'number' && input.playbackSpeed > 0
       ? input.playbackSpeed
@@ -246,24 +392,40 @@ export function buildDiscordActivityPayload(
     : 'waveform_logo';
 
   const quality = (input.sourceQuality || 'Hi-Fi').trim() || 'Hi-Fi';
-  const smallImage = isPlaying ? 'waveform_play' : 'waveform_pause';
-  const smallText = isPlaying ? `${quality} • WaveForm` : 'Paused • WaveForm';
+  const trimmedAlbum = typeof input.albumName === 'string' ? input.albumName.trim() : '';
+  const hasDistinctAlbum =
+    trimmedAlbum.length > 0 && trimmedAlbum.toLowerCase() !== title.toLowerCase();
+
+  const assets: DiscordRpcActivity['assets'] = isPlayingMode
+    ? {
+        large_image: largeImage,
+        ...(hasDistinctAlbum ? { large_text: clampDiscord(trimmedAlbum, 2, 128) } : {}),
+        small_image: 'waveform_play',
+        small_text: clampDiscord(`${quality} • WaveForm`, 2, 128),
+      }
+    : {
+        large_image: largeImage,
+        large_text: clampDiscord(formatDiscordPausedBar(posMs, durMs), 2, 128),
+        small_image: 'waveform_pause',
+        small_text: clampDiscord(
+          durMs > 0
+            ? `Paused at ${formatDiscordTimestamp(posMs)} / ${formatDiscordTimestamp(durMs)}`
+            : 'Paused • WaveForm',
+          2,
+          128
+        ),
+      };
 
   const activity: DiscordRpcActivity = {
     type: 2,
     ...(includeStatusDisplayType ? { status_display_type: statusDisplayType } : {}),
     details: clampDiscord(detailsRaw, 2, 128),
     state: clampDiscord(stateRaw, 2, 128),
-    assets: {
-      large_image: largeImage,
-      large_text: clampDiscord(input.albumName || title || 'WaveForm', 2, 128),
-      small_image: smallImage,
-      small_text: clampDiscord(smallText, 2, 128),
-    },
+    assets,
     instance: false,
   };
 
-  if (isPlaying && rawDurSec > 0 && showTimeRemaining) {
+  if (isPlayingMode && rawDurSec > 0 && showTimeRemaining) {
     const nowSec = (options.nowMs ?? Date.now()) / 1000;
     const clampedPosSec = Math.min(rawDurSec, posSec);
     const start = Math.floor(nowSec - clampedPosSec / safeSpeed);
@@ -272,29 +434,7 @@ export function buildDiscordActivityPayload(
   }
 
   if (showButtons) {
-    const buttons: Array<{ label: string; url: string }> = [];
-    const partyCode = typeof input.partyCode === 'string' ? input.partyCode.trim() : '';
-    if (partyCode) {
-      const partyUrl =
-        typeof input.partyUrl === 'string' && input.partyUrl.startsWith('https://')
-          ? input.partyUrl
-          : `${GET_WAVEFORM_URL}?party=${encodeURIComponent(partyCode)}`;
-      buttons.push({
-        label: clampDiscord(`Listen Together (${partyCode})`, 2, 32),
-        url: partyUrl,
-      });
-    }
-    if (isNonLocalTrack(input) && input.videoId) {
-      buttons.push({
-        label: 'Listen on YouTube Music',
-        url: `https://music.youtube.com/watch?v=${encodeURIComponent(input.videoId)}`,
-      });
-    }
-    buttons.push({
-      label: 'Get WaveForm',
-      url: GET_WAVEFORM_URL,
-    });
-    activity.buttons = buttons.slice(0, 2);
+    activity.buttons = buildDiscordButtons(input, true);
   }
 
   return activity;
@@ -324,6 +464,9 @@ export class DiscordRpcService {
   private partyUrl: string | null = null;
   private currentSong: Song | null = null;
   private lastActivity: DiscordRpcActivity | null = null;
+  private presenceMode: DiscordPresenceMode = 'idle';
+  private lastSentAtMs = 0;
+  private lastSignature = '';
 
   public getStatus(): DiscordRpcStatus {
     return this.status;
@@ -335,6 +478,10 @@ export class DiscordRpcService {
 
   public getLastActivity(): DiscordRpcActivity | null {
     return this.lastActivity;
+  }
+
+  public getPresenceMode(): DiscordPresenceMode {
+    return this.presenceMode;
   }
 
   public configure(config: DiscordRpcConfig): void {
@@ -385,6 +532,9 @@ export class DiscordRpcService {
   }
 
   public disconnect(): void {
+    this.presenceMode = 'idle';
+    this.lastSignature = 'idle';
+    this.lastActivity = null;
     const api = getElectronDiscordApi();
     if (api?.discordRpcClear) {
       void api.discordRpcClear().catch(() => {});
@@ -398,45 +548,15 @@ export class DiscordRpcService {
   public clearActivity(): void {
     this.currentSong = null;
     this.lastActivity = null;
+    this.presenceMode = 'idle';
+    this.lastSignature = 'idle';
     const api = getElectronDiscordApi();
     if (api?.discordRpcClear) {
       void api.discordRpcClear().catch(() => {});
     }
   }
 
-  public updatePlayback(
-    song: Song,
-    currentPlaybackMs: number,
-    durationMs: number,
-    isPlaying: boolean,
-    playbackSpeed = 1.0
-  ): void {
-    this.currentSong = song;
-    const durSec =
-      typeof song.durationSec === 'number' && song.durationSec > 0
-        ? song.durationSec
-        : durationMs > 0
-        ? durationMs / 1000
-        : 0;
-
-    const payloadInput: DiscordActivityInput = {
-      videoId: song.videoId,
-      title: song.title,
-      artist: song.artist,
-      albumName: song.albumName || song.album || null,
-      thumbnailUrl: song.thumbnailUrl || song.artworkUrl || null,
-      sourceQuality: song.sourceQuality || song.audioQuality || null,
-      isLocal: Boolean(song.isLocal || song.playbackSourceType === 'LOCAL'),
-      playbackSourceType: song.playbackSourceType,
-      durationSec: durSec,
-      durationMs,
-      positionMs: currentPlaybackMs,
-      isPlaying,
-      playbackSpeed,
-      partyCode: this.partyCode,
-      partyUrl: this.partyUrl,
-    };
-
+  private dispatchRpcUpdate(payloadInput: DiscordActivityInput): void {
     this.lastActivity = buildDiscordActivityPayload(payloadInput, {
       displayFormat: this.config.displayFormat,
       showTimeRemaining: this.config.showTimeRemaining,
@@ -455,5 +575,126 @@ export class DiscordRpcService {
           this.status = 'DISCONNECTED';
         });
     }
+  }
+
+  public updateBrowsing(browsingText: string): void {
+    const cleanText = browsingText || 'Browsing recommendations';
+    const payloadInput: DiscordActivityInput = {
+      presenceMode: 'browsing',
+      browsingText: cleanText,
+      isPlaying: false,
+      partyCode: this.partyCode,
+      partyUrl: this.partyUrl,
+    };
+    this.presenceMode = 'browsing';
+    this.lastSentAtMs = Date.now();
+    this.dispatchRpcUpdate(payloadInput);
+  }
+
+  public updatePlayback(
+    song: Song,
+    currentPlaybackMs: number,
+    durationMs: number,
+    isPlaying: boolean,
+    playbackSpeed = 1.0
+  ): void {
+    this.currentSong = song;
+    const durSec =
+      typeof song.durationSec === 'number' && song.durationSec > 0
+        ? song.durationSec
+        : durationMs > 0
+        ? durationMs / 1000
+        : 0;
+
+    const mode: DiscordPresenceMode = isPlaying ? 'playing' : 'paused';
+    const payloadInput: DiscordActivityInput = {
+      presenceMode: mode,
+      videoId: song.videoId,
+      title: song.title,
+      artist: song.artist,
+      albumName: song.albumName || song.album || null,
+      thumbnailUrl: song.thumbnailUrl || song.artworkUrl || null,
+      sourceQuality: song.sourceQuality || song.audioQuality || null,
+      isLocal: Boolean(song.isLocal || song.playbackSourceType === 'LOCAL'),
+      playbackSourceType: song.playbackSourceType,
+      durationSec: durSec,
+      durationMs,
+      positionMs: currentPlaybackMs,
+      isPlaying,
+      playbackSpeed,
+      partyCode: this.partyCode,
+      partyUrl: this.partyUrl,
+    };
+
+    this.presenceMode = mode;
+    this.lastSentAtMs = Date.now();
+    this.dispatchRpcUpdate(payloadInput);
+  }
+
+  public syncLifecycle(params: {
+    enabled: boolean;
+    song?: Song | null;
+    positionMs?: number;
+    durationMs?: number;
+    isPlaying: boolean;
+    playbackSpeed?: number;
+    pausedDurationMs: number;
+    idleDurationMs: number;
+    windowHiddenAndIdle: boolean;
+    browsingText?: string | null;
+    nowMs?: number;
+    force?: boolean;
+  }): DiscordPresenceMode {
+    const nextMode = evaluateDiscordPresenceState({
+      enabled: params.enabled,
+      hasTrack: Boolean(params.song),
+      isPlaying: params.isPlaying,
+      pausedDurationMs: params.pausedDurationMs,
+      idleDurationMs: params.idleDurationMs,
+      windowHiddenAndIdle: params.windowHiddenAndIdle,
+    });
+    const now = params.nowMs ?? Date.now();
+
+    if (nextMode === 'idle') {
+      if (this.presenceMode !== 'idle' || this.lastActivity !== null || params.force) {
+        this.clearActivity();
+        this.lastSentAtMs = now;
+      }
+      return 'idle';
+    }
+
+    const posMs = Math.max(0, Math.round(params.positionMs ?? 0));
+    const durMs = Math.max(0, Math.round(params.durationMs ?? 0));
+    const roundedPosSec = Math.floor(posMs / 1000);
+    const browsingText = params.browsingText || 'Browsing recommendations';
+    const signature =
+      nextMode === 'browsing'
+        ? `browsing|${browsingText}|${this.partyCode || ''}`
+        : `${nextMode}|${params.song?.videoId || ''}|${params.song?.title || ''}|${
+            params.song?.sourceQuality || ''
+          }|${roundedPosSec}|${durMs}|${this.partyCode || ''}`;
+
+    const modeChanged = nextMode !== this.presenceMode;
+    if (!modeChanged && !params.force) {
+      if (signature === this.lastSignature || now - this.lastSentAtMs < DISCORD_MIN_UPDATE_INTERVAL_MS) {
+        return nextMode;
+      }
+    }
+
+    if (nextMode === 'browsing') {
+      this.updateBrowsing(browsingText);
+    } else if (params.song) {
+      this.updatePlayback(
+        params.song,
+        posMs,
+        durMs,
+        nextMode === 'playing',
+        params.playbackSpeed ?? 1.0
+      );
+    }
+
+    this.lastSentAtMs = now;
+    this.lastSignature = signature;
+    return nextMode;
   }
 }

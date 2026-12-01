@@ -12,8 +12,40 @@ import {
   computeFileSha256,
   diffInstallManifests,
   generateInstallManifest,
+  findBundled7zaExe,
   parseInstallManifest,
 } from '../../scripts/after-pack-manifest.mjs';
+
+
+describe('Windows release packaging configuration', () => {
+  test('findBundled7zaExe resolves an existing bundled 7za.exe', () => {
+    const sevenZa = findBundled7zaExe();
+    assert.ok(sevenZa, 'expected 7za.exe to be discoverable');
+    assert.ok(fs.existsSync(sevenZa), `expected resolved 7za.exe to exist: ${sevenZa}`);
+  });
+
+  test('installer and release workflow include required fallback and publish safeguards', () => {
+    const nsh = fs.readFileSync(path.resolve('build/installer.nsh'), 'utf8');
+    assert.match(nsh, /!if\s+\/FileExists\s+"\$\{BUILD_RESOURCES_DIR\}\\7za\.exe"/);
+    assert.ok(nsh.includes('${PROJECT_DIR}\\node_modules\\7zip-bin\\win\\x64\\7za.exe'));
+
+    const workflow = fs.readFileSync(path.resolve('.github/workflows/release.yml'), 'utf8');
+    assert.match(workflow, /workflow_dispatch:[\s\S]*?publish_release:[\s\S]*?default:\s*false/);
+    assert.ok(workflow.includes('actions/cache@v4'));
+    assert.ok(workflow.includes('npm run test:rust'));
+    for (const artifact of [
+      'WaveForm-Setup-*.exe',
+      'WaveForm-Setup-*.exe.blockmap',
+      'WaveForm-Portable-*.exe',
+      'WaveForm-AppPatch-*.zip',
+      'install-manifest.tsv',
+      'latest.yml',
+      'SHA256SUMS.txt',
+    ]) assert.ok(workflow.includes(artifact), `workflow must include ${artifact}`);
+    assert.match(workflow, /tag -match '-'[\s\S]*?--prerelease/);
+    assert.ok(workflow.includes('--clobber'));
+  });
+});
 
 describe('Windows NSIS Install Manifest & Diff Engine', () => {
   test('generateInstallManifest produces deterministic sorted SHA-256 + size entries and excludes manifest/uninstaller', () => {

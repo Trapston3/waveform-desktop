@@ -48,7 +48,7 @@ export function convertParsedLyricsToVisualizerLyrics(parsed: ParsedLyrics | nul
 
   const isUnsynced = parsed.type === 'UNSYNCED' || parsed.isSynced === false;
   const providerLower = (parsed.provider || '').toLowerCase();
-  const isInterpolatedLrc = providerLower === 'lrclib';
+  const isInterpolatedLrc = providerLower === 'lrclib' && parsed.type !== 'SYLLABLE_SYNCED';
 
   let hasAnyWords = false;
   let allSynthesized = true;
@@ -292,6 +292,10 @@ export class WaveFormPlaybackBridge implements IPlaybackBridge {
   private lastObservedIsPlaying = false;
   private lastObservedPositionSec = 0;
   private lastObservedTimestampMs = nowMs();
+  private smoothedPosSec = 0;
+  private smoothedAtMs = 0;
+  private smoothedTrackId: string | null = null;
+  private smoothedSeekGen = -1;
 
   private unsubscribePlayer: (() => void) | null = null;
   private unsubscribeLyrics: (() => void) | null = null;
@@ -423,6 +427,17 @@ export class WaveFormPlaybackBridge implements IPlaybackBridge {
     return Math.max(0, (pState.positionMs || 0) / 1000);
   }
 
+  private getLiveAudioLatencySeconds(): number {
+    const engine = usePlayerStore.getState().audioEngine as any;
+    if (engine && typeof engine.getAudioOutputLatencySeconds === 'function') {
+      const lat = Number(engine.getAudioOutputLatencySeconds());
+      if (Number.isFinite(lat) && lat > 0) {
+        return Math.min(0.75, lat);
+      }
+    }
+    return 0;
+  }
+
   get currentSnapshot(): PlaybackSnapshot {
     const seekGeneration = this._seekGeneration;
     const timestampMs = nowMs();
@@ -435,6 +450,7 @@ export class WaveFormPlaybackBridge implements IPlaybackBridge {
         playbackRate: 1.0,
         timestampMs,
         didSeek: false,
+        audioLatencySeconds: 0,
         seekGeneration,
       } as PlaybackSnapshot & { seekGeneration: number };
     }
@@ -443,15 +459,44 @@ export class WaveFormPlaybackBridge implements IPlaybackBridge {
     const matchingLyrics = getMatchingLyricsData(pState.currentTrack);
     const track = songToTrackInfo(pState.currentTrack, matchingLyrics, pState.durationMs);
     const isPlaying = pState.playbackState === 'PLAYING';
-    const positionSeconds = this.getLivePositionSeconds();
+    const rawPosSec = this.getLivePositionSeconds();
+    const trackId = pState.currentTrack?.videoId ?? null;
+    const playbackRate =
+      Number.isFinite(pState.playbackRate) && pState.playbackRate > 0 ? pState.playbackRate : 1.0;
+
+    let positionSeconds = rawPosSec;
+    if (
+      !isPlaying ||
+      trackId !== this.smoothedTrackId ||
+      seekGeneration !== this.smoothedSeekGen ||
+      this.smoothedAtMs <= 0
+    ) {
+      positionSeconds = rawPosSec;
+      this.smoothedPosSec = rawPosSec;
+      this.smoothedAtMs = timestampMs;
+      this.smoothedTrackId = trackId;
+      this.smoothedSeekGen = seekGeneration;
+    } else {
+      const dtSec = Math.max(0, Math.min(0.25, (timestampMs - this.smoothedAtMs) / 1000));
+      const predictedSec = this.smoothedPosSec + dtSec * playbackRate;
+      if (Math.abs(rawPosSec - predictedSec) <= 0.12) {
+        const blended = predictedSec * 0.65 + rawPosSec * 0.35;
+        positionSeconds = Math.max(this.smoothedPosSec, blended);
+      } else {
+        positionSeconds = rawPosSec;
+      }
+      this.smoothedPosSec = positionSeconds;
+      this.smoothedAtMs = timestampMs;
+    }
 
     return {
       track,
       positionSeconds,
       isPlaying,
-      playbackRate: Number.isFinite(pState.playbackRate) && pState.playbackRate > 0 ? pState.playbackRate : 1.0,
+      playbackRate,
       timestampMs,
       didSeek: false,
+      audioLatencySeconds: this.getLiveAudioLatencySeconds(),
       seekGeneration,
     } as PlaybackSnapshot & { seekGeneration: number };
   }
@@ -511,6 +556,9 @@ export class WaveFormPlaybackBridge implements IPlaybackBridge {
       this.sandboxBasePositionSec = clamped;
       this.sandboxResumeTimestampMs = nowMs();
       this._seekGeneration += 1;
+      this.smoothedPosSec = clamped;
+      this.smoothedAtMs = this.sandboxResumeTimestampMs;
+      this.smoothedSeekGen = this._seekGeneration;
       this.emitSeeked(clamped);
       return;
     }
@@ -520,6 +568,9 @@ export class WaveFormPlaybackBridge implements IPlaybackBridge {
     this._seekGeneration += 1;
     this.lastObservedPositionSec = targetMs / 1000;
     this.lastObservedTimestampMs = nowMs();
+    this.smoothedPosSec = this.lastObservedPositionSec;
+    this.smoothedAtMs = this.lastObservedTimestampMs;
+    this.smoothedSeekGen = this._seekGeneration;
 
     if (pState && typeof pState.seek === 'function') {
       pState.seek(targetMs);
@@ -527,6 +578,8 @@ export class WaveFormPlaybackBridge implements IPlaybackBridge {
       const syncedSec = Math.max(0, (Number.isFinite(updatedMs) ? updatedMs : targetMs) / 1000);
       this.lastObservedPositionSec = syncedSec;
       this.lastObservedTimestampMs = nowMs();
+      this.smoothedPosSec = syncedSec;
+      this.smoothedAtMs = this.lastObservedTimestampMs;
       this.emitSeeked(syncedSec);
       return;
     }
@@ -556,6 +609,9 @@ export class WaveFormPlaybackBridge implements IPlaybackBridge {
     this._seekGeneration += 1;
     this.lastObservedPositionSec = liveSec;
     this.lastObservedTimestampMs = nowMs();
+    this.smoothedPosSec = liveSec;
+    this.smoothedAtMs = this.lastObservedTimestampMs;
+    this.smoothedSeekGen = this._seekGeneration;
 
     if (this.sandboxMode) {
       const dur = STARLIGHT_HARBOR_TRACK.durationSeconds || 42;

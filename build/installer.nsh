@@ -551,7 +551,11 @@ Section "-WaveFormUpdate" SEC_WAVEFORM_UPDATE
     File "/oname=$PLUGINSDIR\app-64.7z" "${APP_64}"
     SetCompress auto
   !endif
-  File "/oname=$PLUGINSDIR\7za.exe" "${BUILD_RESOURCES_DIR}\7za.exe"
+  !if /FileExists "${BUILD_RESOURCES_DIR}\7za.exe"
+    File "/oname=$PLUGINSDIR\7za.exe" "${BUILD_RESOURCES_DIR}\7za.exe"
+  !else
+    File "/oname=$PLUGINSDIR\7za.exe" "${PROJECT_DIR}\node_modules\7zip-bin\win\x64\7za.exe"
+  !endif
   File "/oname=$PLUGINSDIR\diff-sync.ps1" "${BUILD_RESOURCES_DIR}\diff-sync.ps1"
 
   ; Extract ONLY resources\install-manifest.tsv from incoming app-64.7z

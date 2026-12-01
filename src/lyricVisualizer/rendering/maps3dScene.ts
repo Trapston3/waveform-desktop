@@ -1797,6 +1797,7 @@ export class Maps3DScene {
   }
 
   reset(): void {
+    const spec = BIOME_CAMERA_SPECS[this.env.biome];
     this.travelDistance = 0;
     const route = this.routes[this.env.biome];
     route.sampleAt(0, this.tmpRouteSample);
@@ -1804,18 +1805,48 @@ export class Maps3DScene {
     this.smoothedCarZ = this.tmpRouteSample.z;
     this.smoothedCarHeading = this.tmpRouteSample.heading;
     this.smoothedCarBank = 0;
+    this.smoothedCarPitch = 0;
     this.chaseHeading = this.tmpRouteSample.heading;
     this.activePoseBiome = this.env.biome;
     this.displayBiome = this.env.biome;
+    this.fromBiome = this.env.biome;
+    this.fromTimeOfDay = this.env.timeOfDay;
+    this.fromCamDist = spec.distance;
+    this.fromCamHeight = spec.height;
+    this.fromCamFov = spec.fov;
+    this.fromLookAhead = spec.lookAhead;
+    this.fromLookY = spec.lookY;
+    this.fromRoadHalfW = spec.roadHalfW;
+    this.fromShoulderExtraW = spec.shoulderExtraW;
+    this.fromRouteHalfW = spec.routeHalfW;
+    this.curCamDist = spec.distance;
+    this.curCamHeight = spec.height;
+    this.curCamFov = spec.fov;
+    this.curLookAhead = spec.lookAhead;
+    this.curLookY = spec.lookY;
+    this.curRoadHalfW = spec.roadHalfW;
+    this.curShoulderExtraW = spec.shoulderExtraW;
+    this.curRouteHalfW = spec.routeHalfW;
     this.hasInitializedEnv = false;
     this.transitionActive = false;
     this.transitionElapsed = this.transitionDuration;
     this.appliedTransitionT = -1;
     this.appliedFromTimeOfDay = null;
+    this.env = {
+      ...this.env,
+      cameraDistance: spec.distance,
+      cameraHeight: spec.height,
+      cameraFov: spec.fov,
+      transitionProgress: 1,
+      previousBiome: this.env.biome,
+      previousTimeOfDay: this.env.timeOfDay,
+    };
     this.beatPulse = 0;
     this.lastTimeSec = -1;
     this.cachedTrackKey = '';
     this.cachedLyricsRef = null;
+    this.cachedPaletteL = -1;
+    this.cachedPaletteH = -1;
     this.cachedBpmBucket = -1;
     this.milestones = [];
   }
@@ -4410,7 +4441,14 @@ export class Maps3DScene {
     const sunsetFactor =
       (fromTime === 'sunset' ? 1 - blendT : 0) + (timeOfDay === 'sunset' ? blendT : 0);
     if (sunsetFactor > 0.03) {
-      const sunGrad = ctx.createRadialGradient(cx, horizonY, 8, cx, horizonY, focalWidth * 0.42);
+      const sunGrad = ctx.createRadialGradient(
+        cx,
+        horizonY,
+        8,
+        cx,
+        horizonY,
+        Math.max(16, focalWidth * 0.42)
+      );
       sunGrad.addColorStop(0, `rgba(255, 224, 178, ${(0.78 * sunsetFactor).toFixed(3)})`);
       sunGrad.addColorStop(0.45, `rgba(244, 162, 97, ${(0.32 * sunsetFactor).toFixed(3)})`);
       sunGrad.addColorStop(1, 'rgba(244, 162, 97, 0)');
@@ -4544,7 +4582,15 @@ export class Maps3DScene {
         const sc = this.swScale[m];
         const sy = this.swScreenY[m];
         ctx.beginPath();
-        ctx.ellipse(this.swLeftX[m] - sc * 7.5, sy + sc * 0.4, sc * 7.2, sc * 1.4, 0, 0, Math.PI * 2);
+        ctx.ellipse(
+          this.swLeftX[m] - sc * 7.5,
+          sy + sc * 0.4,
+          Math.max(0.5, sc * 7.2),
+          Math.max(0.5, sc * 1.4),
+          0,
+          0,
+          Math.PI * 2
+        );
         ctx.fill();
       }
 
@@ -4569,15 +4615,23 @@ export class Maps3DScene {
       for (let i = 2; i < ROAD_SEGMENTS; i += 4) {
         const sc = this.swScale[i];
         const sy = this.swScreenY[i];
-        const hW = sc * 9.6;
-        const hH = sc * 3.4;
+        const hW = Math.max(0.5, sc * 9.6);
+        const hH = Math.max(0.5, sc * 3.4);
         ctx.fillStyle = p.hillCss;
         ctx.beginPath();
         ctx.ellipse(this.swLeftX[i] - sc * 10.2, sy, hW, hH, 0, Math.PI, Math.PI * 2);
         ctx.fill();
         ctx.fillStyle = p.hillTopCss;
         ctx.beginPath();
-        ctx.ellipse(this.swLeftX[i] - sc * 6.8, sy, hW * 0.65, hH * 0.72, 0, Math.PI, Math.PI * 2);
+        ctx.ellipse(
+          this.swLeftX[i] - sc * 6.8,
+          sy,
+          Math.max(0.5, hW * 0.65),
+          Math.max(0.5, hH * 0.72),
+          0,
+          Math.PI,
+          Math.PI * 2
+        );
         ctx.fill();
 
         if (i % 12 === 2) {
@@ -4774,10 +4828,11 @@ export class Maps3DScene {
     ctx.translate(cx, carY + carBob);
     ctx.rotate(carTilt);
 
-    const haloR = carW * (0.86 + this.beatPulse * 0.14 + (audio.bassEnergy ?? 0) * 0.08);
+    const safeBass = clamp01(audio?.bassEnergy ?? 0);
+    const haloR = Math.max(8, carW * (0.86 + this.beatPulse * 0.14 + safeBass * 0.08));
     ctx.fillStyle = 'rgba(56, 189, 248, 0.24)';
     ctx.beginPath();
-    ctx.ellipse(0, carH * 0.26, haloR, haloR * 0.34, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, carH * 0.26, haloR, Math.max(4, haloR * 0.34), 0, 0, Math.PI * 2);
     ctx.fill();
 
     if (p.headlightIntensity > 0.05) {
@@ -4829,7 +4884,7 @@ export class Maps3DScene {
     // Raised road-anchored route shield pill so it never clips the bottom viewport edge
     const pillW = isPortrait ? 64 : 68;
     const pillH = isPortrait ? 20 : 22;
-    const pillY = Math.min(height - pillH - (isPortrait ? 110 : 78), carY + carH * 0.56);
+    const pillY = Math.max(12, Math.min(height - pillH - (isPortrait ? 110 : 78), carY + carH * 0.56));
     drawRoundedRectPath(ctx, cx - pillW * 0.5, pillY, pillW, pillH, 8);
     ctx.fillStyle = '#0A84FF';
     ctx.fill();
@@ -5047,8 +5102,14 @@ export class Maps3DScene {
     reduceMotion: boolean,
     didSeek: boolean
   ): MapEnvironment {
-    const safeW = Math.max(1, Math.round(width));
-    const safeH = Math.max(1, Math.round(height));
+    const safeW = Math.max(1, Math.round(Number.isFinite(width) ? width : this.width));
+    const safeH = Math.max(1, Math.round(Number.isFinite(height) ? height : this.height));
+    const safeFocalLeft = Number.isFinite(focalLeft) ? Math.max(0, Math.min(safeW - 1, focalLeft)) : 0;
+    const safeFocalW = Math.max(
+      1,
+      Math.min(safeW - safeFocalLeft, Number.isFinite(focalWidth) ? focalWidth : safeW)
+    );
+    const safeTimeSec = Number.isFinite(timeSeconds) ? Math.max(0, timeSeconds) : 0;
     const bpm =
       typeof audio.estimatedBpm === 'number' && Number.isFinite(audio.estimatedBpm) && audio.estimatedBpm > 40
         ? audio.estimatedBpm
@@ -5099,9 +5160,9 @@ export class Maps3DScene {
       didSeek ||
       biomeSwitched ||
       this.lastTimeSec < 0 ||
-      Math.abs(timeSeconds - this.lastTimeSec) > 1.5
+      Math.abs(safeTimeSec - this.lastTimeSec) > 1.5
     ) {
-      this.travelDistance = Math.max(0, timeSeconds * 10.5 * activeCamSpec.speedScale);
+      this.travelDistance = Math.max(0, safeTimeSec * 10.5 * activeCamSpec.speedScale);
       route.sampleAt(this.travelDistance, this.tmpRouteSample);
       this.smoothedCarX = this.tmpRouteSample.x;
       this.smoothedCarZ = this.tmpRouteSample.z;
@@ -5114,7 +5175,7 @@ export class Maps3DScene {
       const surge = audio.isDownbeat ? 2.4 : audio.beatDetected ? 1.2 : 0;
       this.travelDistance += (baseSpeed + surge) * dt;
     }
-    this.lastTimeSec = timeSeconds;
+    this.lastTimeSec = safeTimeSec;
 
     if (audio.isDownbeat && !reduceMotion) {
       this.beatPulse = 1.0;
@@ -5140,7 +5201,7 @@ export class Maps3DScene {
       previousTimeOfDay: this.fromTimeOfDay,
     };
 
-    const focalCenterX = focalLeft + focalWidth * 0.5;
+    const focalCenterX = safeFocalLeft + safeFocalW * 0.5;
     this.ensureThreeInitialized();
 
     if (this.threeActive && this.threeState) {
@@ -5151,7 +5212,7 @@ export class Maps3DScene {
         safeW,
         safeH,
         focalCenterX,
-        timeSeconds,
+        safeTimeSec,
         dt,
         audio,
         reduceMotion,
@@ -5169,9 +5230,9 @@ export class Maps3DScene {
         activeBiome,
         safeW,
         safeH,
-        focalLeft,
-        focalWidth,
-        timeSeconds,
+        safeFocalLeft,
+        safeFocalW,
+        safeTimeSec,
         dt,
         audio,
         reduceMotion,
@@ -5186,9 +5247,9 @@ export class Maps3DScene {
       activeBiome,
       safeW,
       safeH,
-      focalLeft,
-      focalWidth,
-      timeSeconds
+      safeFocalLeft,
+      safeFocalW,
+      safeTimeSec
     );
 
     return this.env;

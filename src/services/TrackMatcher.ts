@@ -9,6 +9,7 @@ export interface MatchTarget {
   album?: string | null;
   isExplicit?: boolean | null;
   isVideo?: boolean;
+  preferMusicOnly?: boolean;
 }
 
 export interface MatchCandidate {
@@ -278,6 +279,9 @@ export class TrackMatcher {
     // 5. Official Channel & ATV Bonus
     let officialBonus = 0;
     const channelLower = (candidate.channelTitle || '').toLowerCase();
+    const preferMusicOnly = target.preferMusicOnly !== false && !target.isVideo;
+    if (preferMusicOnly && (candidate.musicVideoType === 'MUSIC_VIDEO_TYPE_ATV' || channelLower.endsWith('- topic'))) officialBonus += 45;
+    if (preferMusicOnly && (candidate.musicVideoType === 'MUSIC_VIDEO_TYPE_OMV' || /\(official (?:music )?video\)/i.test(candidate.title))) officialBonus -= 35;
     if (
       channelLower.endsWith('- topic') ||
       channelLower.endsWith('vevo') ||
@@ -288,6 +292,20 @@ export class TrackMatcher {
 
     const baseScore = 100;
     return baseScore + artistPoints + durationPoints + officialBonus;
+  }
+
+  public static scoreLyricsCandidate(candidate: MatchCandidate, target: MatchTarget): number | null {
+    const a = this.parseTitle(target.title, target.artist), b = this.parseTitle(candidate.title, candidate.artist);
+    if (!a.core || !b.core || (a.core !== b.core && !(a.core.length > 3 && b.core.length > 3 && (a.core.includes(b.core) || b.core.includes(a.core))))) return null;
+    if ([...new Set([...a.versions, ...b.versions])].some(v => a.versions.has(v) !== b.versions.has(v))) return null;
+    const duration = candidate.durationSec ?? this.parseSeconds(candidate.durationText);
+    let score = this.score(candidate, target);
+    if (target.durationSec != null && duration != null) {
+      const drift = Math.abs(target.durationSec - duration); if (drift > 15) return null;
+      score = (score ?? 100) + (drift <= 2 ? 45 : drift <= 5 ? 30 : drift <= 10 ? 12 : 0);
+    }
+    if (target.album && candidate.album && this.normalize(target.album) === this.normalize(candidate.album)) score = (score ?? 100) + 20;
+    return score;
   }
 
   public static rankCandidates(candidates: MatchCandidate[], target: MatchTarget): MatchCandidate[] {

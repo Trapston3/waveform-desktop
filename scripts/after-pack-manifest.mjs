@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -212,7 +213,14 @@ export function diffInstallManifests(newEntries, oldEntries, diskInspector) {
   return { unchanged, changed, removed };
 }
 
-function findBundled7zaExe() {
+export function findBundled7zaExe() {
+  try {
+    const sevenZa = createRequire(import.meta.url)('7zip-bin').path7za;
+    if (sevenZa && fs.existsSync(sevenZa)) return sevenZa;
+  } catch {
+    // Continue through known local and electron-builder cache locations.
+  }
+
   const candidates = [
     path.join(rootDir, 'node_modules', '7zip-bin', 'win', 'x64', '7za.exe'),
     path.join(rootDir, 'node_modules', 'app-builder-lib', 'node_modules', '7zip-bin', 'win', 'x64', '7za.exe'),
@@ -275,12 +283,11 @@ export default async function afterPack(context) {
   fs.writeFileSync(path.join(releaseDir, 'install-manifest.tsv'), manifestText, 'utf-8');
 
   const sevenZa = findBundled7zaExe();
-  if (sevenZa) {
-    fs.copyFileSync(sevenZa, path.join(buildDir, '7za.exe'));
-    console.log(`[after-pack-manifest] Staged 7za.exe from ${sevenZa}`);
-  } else {
-    console.warn('[after-pack-manifest] Warning: 7za.exe not found; NSIS selective update will use full fallback.');
+  if (!sevenZa) {
+    throw new Error('Required 7za.exe not found in 7zip-bin, node_modules, or the electron-builder cache.');
   }
+  fs.copyFileSync(sevenZa, path.join(buildDir, '7za.exe'));
+  console.log(`[after-pack-manifest] Staged 7za.exe from ${sevenZa}`);
 
   // Build compact WaveForm-AppPatch-<version>.zip containing resources/** + app-version.json + install-manifest.tsv for direct delta updates
   const patchZipPath = path.join(releaseDir, `WaveForm-AppPatch-${version}.zip`);

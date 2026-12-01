@@ -4565,20 +4565,23 @@ export class Ship3DScene {
     const cx =
       typeof focalCenterX === 'number' && Number.isFinite(focalCenterX)
         ? focalCenterX
-        : width * 0.5;
-    const cy = height * 0.54;
-    const stageSpan = Math.max(220, Math.min(width, Math.min(cx, width - cx) * 2));
-    const fallbackFocal = Math.min(stageSpan * 0.68, height * 1.02) * (1.0 - this.warpSurge * 0.04);
+        : safeW * 0.5;
+    const cy = safeH * 0.54;
+    const stageSpan = Math.max(220, Math.min(safeW, Math.min(cx, safeW - cx) * 2));
+    const fallbackFocal = Math.max(
+      120,
+      Math.min(stageSpan * 0.68, safeH * 1.02) * (1.0 - this.warpSurge * 0.04)
+    );
 
     // Cache projection scalars early so screen-space FX events emitted during this frame project accurately
-    this.frameWidth = width;
-    this.frameHeight = height;
+    this.frameWidth = safeW;
+    this.frameHeight = safeH;
     this.frameCx = cx;
     this.frameCy = cy;
     this.frameFocal = fallbackFocal;
     this.frameVarIdx = varIdx;
     this.frameIsOverlay = isOverlayMode;
-    this.shipScale = Math.min(stageSpan, height) * 0.13;
+    this.shipScale = Math.max(12, Math.min(stageSpan, safeH) * 0.13);
 
     // Update Ship Position & Attitude directly from C-infinity analytical flight spline
     const curPos = this.getFlightPosition(timeSeconds, this.tmpFlightPos);
@@ -5113,8 +5116,9 @@ export class Ship3DScene {
         ctx.fillStyle = sky;
         ctx.fillRect(0, 0, width, height);
 
-        const gridHorizonY = height * 0.6;
-        const sunR = Math.min(stageSpan, height) * (0.19 + audio.bassEnergy * 0.012);
+        const gridHorizonY = safeH * 0.6;
+        const safeBass = Number.isFinite(audio.bassEnergy) ? Math.max(0, audio.bassEnergy) : 0;
+        const sunR = Math.max(12, Math.min(stageSpan, safeH) * (0.19 + safeBass * 0.012));
         const sunCy = gridHorizonY - sunR * 0.04;
 
         // Softened atmospheric Outrun Neon Sun centered in focal area
@@ -5145,18 +5149,19 @@ export class Ship3DScene {
         ctx.fillStyle = mistGrad;
         ctx.fillRect(0, gridHorizonY - sunR * 0.45, width, sunR * 0.45 + 14);
 
-        // Low-poly neon-wireframe synthwave mountain silhouettes flanking left & right
+        // Low-poly neon-wireframe synthwave mountain silhouettes flanking left & right (zero-alloc loop)
         ctx.fillStyle = 'rgba(18, 4, 38, 0.92)';
         ctx.strokeStyle = '#ff2a9d';
         ctx.lineWidth = 1.4;
-        for (const side of [-1, 1] as const) {
+        for (let sIdx = 0; sIdx < 2; sIdx++) {
+          const side = sIdx === 0 ? -1 : 1;
           ctx.beginPath();
           ctx.moveTo(cx + side * sunR * 0.75, gridHorizonY);
           ctx.lineTo(cx + side * stageSpan * 0.24, gridHorizonY - sunR * 0.42);
           ctx.lineTo(cx + side * stageSpan * 0.36, gridHorizonY - sunR * 0.22);
           ctx.lineTo(cx + side * stageSpan * 0.52, gridHorizonY - sunR * 0.62);
-          ctx.lineTo(side < 0 ? 0 : width, gridHorizonY - sunR * 0.3);
-          ctx.lineTo(side < 0 ? 0 : width, gridHorizonY);
+          ctx.lineTo(side < 0 ? 0 : safeW, gridHorizonY - sunR * 0.3);
+          ctx.lineTo(side < 0 ? 0 : safeW, gridHorizonY);
           ctx.closePath();
           ctx.fill();
           ctx.stroke();
@@ -5184,7 +5189,8 @@ export class Ship3DScene {
           ctx.stroke();
         }
       } else {
-        const bg = ctx.createRadialGradient(cx, height * 0.36, 12, cx, cy, Math.max(width, height) * 0.86);
+        const bgOuter = Math.max(24, Math.max(safeW, safeH) * 0.86);
+        const bg = ctx.createRadialGradient(cx, safeH * 0.36, 12, cx, cy, bgOuter);
         if (varIdx === 2) {
           bg.addColorStop(0, '#090618');
           bg.addColorStop(0.55, '#05030d');
@@ -5195,62 +5201,64 @@ export class Ship3DScene {
           bg.addColorStop(1, '#03050b');
         }
         ctx.fillStyle = bg;
-        ctx.fillRect(0, 0, width, height);
+        ctx.fillRect(0, 0, safeW, safeH);
 
         if (varIdx === 1) {
           const driftX = reduceMotion ? 0 : Math.sin(timeSeconds * 0.25) * stageSpan * 0.08;
           const neb1 = ctx.createRadialGradient(
             cx - stageSpan * 0.15 + driftX,
-            height * 0.38,
+            safeH * 0.38,
             16,
             cx - stageSpan * 0.15 + driftX,
-            height * 0.38,
-            Math.max(width, height) * 0.52
+            safeH * 0.38,
+            Math.max(32, Math.max(safeW, safeH) * 0.52)
           );
           neb1.addColorStop(0, palette.accentPrimary);
           neb1.addColorStop(0.5, palette.accentSecondary);
           neb1.addColorStop(1, 'rgba(0, 0, 0, 0)');
           ctx.globalAlpha = bgAlpha * (0.22 + audio.rmsLevel * 0.14);
           ctx.fillStyle = neb1;
-          ctx.fillRect(0, 0, width, height);
+          ctx.fillRect(0, 0, safeW, safeH);
         } else if (varIdx === 2) {
-          const gridHorizonY = height * 0.62;
+          const gridHorizonY = safeH * 0.62;
           ctx.strokeStyle = palette.accentPrimary;
           ctx.lineWidth = 1;
           for (let r = -8; r <= 8; r++) {
             ctx.globalAlpha = bgAlpha * 0.16;
             ctx.beginPath();
             ctx.moveTo(cx + r * stageSpan * 0.02, gridHorizonY);
-            ctx.lineTo(cx + r * stageSpan * 0.12, height);
+            ctx.lineTo(cx + r * stageSpan * 0.12, safeH);
             ctx.stroke();
           }
           const phase = reduceMotion ? 0 : (timeSeconds * warpSpeed * 0.8) % 1;
           for (let row = 0; row < 6; row++) {
             const t = (row + phase) / 6;
-            const gy = gridHorizonY + t * t * (height - gridHorizonY);
+            const gy = gridHorizonY + t * t * (safeH - gridHorizonY);
             ctx.globalAlpha = bgAlpha * (0.06 + t * 0.2);
             ctx.beginPath();
             ctx.moveTo(0, gy);
-            ctx.lineTo(width, gy);
+            ctx.lineTo(safeW, gy);
             ctx.stroke();
           }
         }
       }
 
       if (vigStrength > 0.01) {
+        const vigInner = Math.max(8, Math.min(safeW, safeH) * 0.28);
+        const vigOuter = Math.max(vigInner + 16, Math.max(safeW, safeH) * 0.8);
         const vig = ctx.createRadialGradient(
           cx,
-          height * 0.5,
-          Math.min(width, height) * 0.28,
+          safeH * 0.5,
+          vigInner,
           cx,
-          height * 0.5,
-          Math.max(width, height) * 0.8
+          safeH * 0.5,
+          vigOuter
         );
         vig.addColorStop(0, 'rgba(0, 0, 0, 0)');
         vig.addColorStop(1, `rgba(2, 3, 8, ${(0.72 * vigStrength).toFixed(3)})`);
         ctx.globalAlpha = 1;
         ctx.fillStyle = vig;
-        ctx.fillRect(0, 0, width, height);
+        ctx.fillRect(0, 0, safeW, safeH);
       }
       ctx.restore();
     }
@@ -5503,8 +5511,8 @@ export class Ship3DScene {
     if (this.shockwaveProgress > 0 && !reduceMotion) {
       const midThrusterX = (this.projX[6] + this.projX[7]) * 0.5;
       const midThrusterY = (this.projY[6] + this.projY[7]) * 0.5;
-      const ringRx = this.shipScale * (0.45 + this.shockwaveProgress * 2.4);
-      const ringRy = ringRx * 0.52;
+      const ringRx = Math.max(1, this.shipScale * (0.45 + this.shockwaveProgress * 2.4));
+      const ringRy = Math.max(1, ringRx * 0.52);
       ctx.strokeStyle = palette.accentPrimary;
       ctx.lineWidth = Math.max(1.2, 4.0 * (1 - this.shockwaveProgress));
       ctx.globalAlpha = (1 - this.shockwaveProgress) * (isOverlayMode ? 0.5 : 0.78);

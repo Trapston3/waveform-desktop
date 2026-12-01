@@ -441,6 +441,7 @@ export interface PlaybackSnapshot {
   readonly playbackRate: number;
   readonly timestampMs: number;
   readonly didSeek?: boolean;
+  readonly audioLatencySeconds?: number;
 }
 
 export interface AudioFrameMetrics {

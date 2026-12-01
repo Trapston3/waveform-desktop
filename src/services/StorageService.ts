@@ -716,6 +716,12 @@ export function computeYearlyReplayStats(
   };
 }
 
+export interface TrackLyricsPreference {
+  offsetMs?: number;
+  pinnedProvider?: string | null;
+  updatedAt: number;
+}
+
 export interface IStorageService {
   getSettings(): Promise<AppSettings>;
   updateSettings(delta: Partial<AppSettings>): Promise<void>;
@@ -737,6 +743,9 @@ export interface IStorageService {
   getMonthlyListeningHistory(yearMonth: string): Promise<MonthlyHistory>;
   getYearlyReplayStats(year?: number): Promise<YearlyReplayStats>;
   resetListeningData(): Promise<void>;
+  getTrackLyricsPreference(trackKey: string): Promise<TrackLyricsPreference | null>;
+  saveTrackLyricsPreference(trackKey: string, pref: Partial<TrackLyricsPreference>): Promise<void>;
+  clearTrackLyricsPreference(trackKey: string): Promise<void>;
 }
 
 export class StorageService implements IStorageService {
@@ -745,6 +754,7 @@ export class StorageService implements IStorageService {
   private playlistsCache: Playlist[] | null = null;
   private favoritesCache: Song[] | null = null;
   private listeningCache: RichListeningHistoryEntry[] | null = null;
+  private lyricsPrefsCache: Record<string, TrackLyricsPreference> | null = null;
   private monthlyCache: Map<string, MonthlyHistory> = new Map();
   private resourceQueues: Map<string, Promise<any>> = new Map();
   private static playlistSeq = 0;
@@ -1362,6 +1372,60 @@ export class StorageService implements IStorageService {
           }
         } catch {}
       }
+    });
+  }
+
+  // --- PER-TRACK LYRICS PREFERENCES (Offset & Pinned Provider) ---
+  private async loadLyricsPrefsMap(): Promise<Record<string, TrackLyricsPreference>> {
+    if (this.lyricsPrefsCache) return this.lyricsPrefsCache;
+    const filePath = joinPath(this.baseDir, 'lyrics_preferences.json');
+    const loaded = await readJsonSafe<Record<string, TrackLyricsPreference>>(filePath, {});
+    this.lyricsPrefsCache = loaded && typeof loaded === 'object' ? loaded : {};
+    return this.lyricsPrefsCache;
+  }
+
+  async getTrackLyricsPreference(trackKey: string): Promise<TrackLyricsPreference | null> {
+    const cleanKey = String(trackKey || '').trim();
+    if (!cleanKey) return null;
+    const map = await this.loadLyricsPrefsMap();
+    const rec = map[cleanKey];
+    return rec ? { ...rec } : null;
+  }
+
+  async saveTrackLyricsPreference(
+    trackKey: string,
+    pref: Partial<TrackLyricsPreference>
+  ): Promise<void> {
+    const cleanKey = String(trackKey || '').trim();
+    if (!cleanKey) return;
+    return this.enqueue('lyrics_prefs', async () => {
+      const map = await this.loadLyricsPrefsMap();
+      const prev = map[cleanKey];
+      const nextEntry: TrackLyricsPreference = {
+        ...(prev || {}),
+        ...(pref.offsetMs !== undefined && Number.isFinite(pref.offsetMs)
+          ? { offsetMs: Math.round(pref.offsetMs) }
+          : {}),
+        ...(pref.pinnedProvider !== undefined ? { pinnedProvider: pref.pinnedProvider } : {}),
+        updatedAt: Date.now(),
+      };
+      this.lyricsPrefsCache = { ...map, [cleanKey]: nextEntry };
+      const filePath = joinPath(this.baseDir, 'lyrics_preferences.json');
+      await writeJsonAtomic(filePath, this.lyricsPrefsCache);
+    });
+  }
+
+  async clearTrackLyricsPreference(trackKey: string): Promise<void> {
+    const cleanKey = String(trackKey || '').trim();
+    if (!cleanKey) return;
+    return this.enqueue('lyrics_prefs', async () => {
+      const map = await this.loadLyricsPrefsMap();
+      if (!(cleanKey in map)) return;
+      const next = { ...map };
+      delete next[cleanKey];
+      this.lyricsPrefsCache = next;
+      const filePath = joinPath(this.baseDir, 'lyrics_preferences.json');
+      await writeJsonAtomic(filePath, next);
     });
   }
 

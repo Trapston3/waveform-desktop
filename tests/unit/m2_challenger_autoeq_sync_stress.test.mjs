@@ -25,7 +25,9 @@ export async function resolve(specifier, context, nextResolve) {
 register(`data:text/javascript,${encodeURIComponent(resolverHook)}`, import.meta.url);
 
 const { AudioEngine } = await import('../../src/audio/AudioEngine.ts');
-const { AutoEqLoader, CURATED_AUTOEQ_PROFILES } = await import('../../src/audio/AutoEqLoader.ts');
+const { AutoEqLoader, CURATED_AUTOEQ_PROFILES, normalizeAudioDeviceKey } = await import(
+  '../../src/audio/AutoEqLoader.ts'
+);
 const {
   SqliteAutoEqReader,
   readEqPresetsFromBuffer,
@@ -640,5 +642,141 @@ describe('Empirical Challenge 6: Pure-TS SQLite Reader, Fuzzy Ranking & DSP Resp
     const expectedA0 = (A + 1) - (A - 1) * cosW0 + sqrtA2Alpha;
     const expectedB2 = (A * ((A + 1) + (A - 1) * cosW0 - sqrtA2Alpha)) / expectedA0;
     assert.ok(Math.abs(coeffs.b2 - expectedB2) < 1e-12);
+  });
+
+  test('AUTOEQ-DEV-01: normalizeAudioDeviceKey strips Windows enumeration prefixes identically', () => {
+    const clean = normalizeAudioDeviceKey({ label: 'Headphones (Realtek(R) Audio)' });
+    const win2 = normalizeAudioDeviceKey({ label: 'Headphones (2- Realtek(R) Audio)' });
+    const winDefault = normalizeAudioDeviceKey({
+      label: 'Default - Headphones (3- Realtek(R) Audio)',
+    });
+    const comm = normalizeAudioDeviceKey({
+      label: 'Communications - 2- Sony WH-1000XM4 Stereo',
+    });
+
+    assert.strictEqual(clean, 'headphones (realtek(r) audio)');
+    assert.strictEqual(win2, clean);
+    assert.strictEqual(winDefault, clean);
+    assert.strictEqual(comm, 'sony wh-1000xm4 stereo');
+  });
+
+  test('AUDIO-LAT-01: AudioEngine.getAudioOutputLatencySeconds reports 0 headless and clamps [0, 0.75]', () => {
+    const headless = new AudioEngine(null);
+    assert.strictEqual(headless.getAudioOutputLatencySeconds(), 0);
+    headless.dispose();
+
+    const normal = new AudioEngine({ outputLatency: 0.12, baseLatency: 0.03 });
+    assert.ok(Math.abs(normal.getAudioOutputLatencySeconds() - 0.15) < 1e-6);
+    normal.dispose();
+
+    const extreme = new AudioEngine({ outputLatency: 1.5, baseLatency: 0.4 });
+    assert.strictEqual(extreme.getAudioOutputLatencySeconds(), 0.75);
+    extreme.dispose();
+  });
+
+  test('AUTOEQ-RACE-01: AudioEngine monotonic applyAutoEqForDevice race guard & unplug fallback', async () => {
+    const engine = new AudioEngine(null);
+    const origFindProfile = AutoEqLoader.findProfile.bind(AutoEqLoader);
+    const prevNavDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+
+    try {
+      const bindings = {
+        'headphone a': { profileId: 'p1', name: 'Slow Phone', preampDb: -3 },
+        'headphone b': { profileId: 'p2', name: 'Fast Phone', preampDb: -4 },
+      };
+
+      const slowFilter = [{ type: 'PEAKING', freq: 1000, q: 1.4, gainDb: -2 }];
+      const fastFilter = [{ type: 'PEAKING', freq: 3000, q: 1.2, gainDb: 3 }];
+
+      AutoEqLoader.findProfile = async (query) => {
+        if (query === 'Slow Phone' || query === 'p1') {
+          await new Promise((r) => setTimeout(r, 45));
+          return {
+            id: 'p1',
+            name: 'Slow Phone',
+            source: 'Test',
+            preampGainDb: -3,
+            filters: slowFilter,
+          };
+        }
+        if (query === 'Fast Phone' || query === 'p2') {
+          await new Promise((r) => setTimeout(r, 5));
+          return {
+            id: 'p2',
+            name: 'Fast Phone',
+            source: 'Test',
+            preampGainDb: -4,
+            filters: fastFilter,
+          };
+        }
+        return await origFindProfile(query);
+      };
+
+      const slowPromise = engine.applyAutoEqForDevice(
+        { deviceId: 'dev_a', label: 'Headphone A' },
+        bindings,
+        ''
+      );
+      const fastPromise = engine.applyAutoEqForDevice(
+        { deviceId: 'dev_b', label: 'Headphone B' },
+        bindings,
+        ''
+      );
+
+      await Promise.all([slowPromise, fastPromise]);
+      assert.strictEqual(engine.autoEqProfile?.name, 'Fast Phone');
+
+      // Test unplug fallback to default output after devicechange debounce (350ms)
+      const listeners = new Map();
+      let plugged = true;
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        writable: true,
+        value: {
+          ...(globalThis.navigator || {}),
+          mediaDevices: {
+            enumerateDevices: async () =>
+              plugged
+                ? [
+                    { kind: 'audiooutput', deviceId: 'default', label: 'System Default Output' },
+                    { kind: 'audiooutput', deviceId: 'usb_dac', label: 'USB DAC' },
+                  ]
+                : [{ kind: 'audiooutput', deviceId: 'default', label: 'System Default Output' }],
+            addEventListener: (evt, fn) => listeners.set(evt, fn),
+            removeEventListener: (evt) => listeners.delete(evt),
+          },
+        },
+      });
+
+      await engine.setOutputDevice('usb_dac', 'USB DAC');
+      assert.strictEqual(engine.currentOutputDeviceId, 'usb_dac');
+
+      const events = [];
+      engine.subscribeOutputDeviceChange((dev) => events.push(dev));
+      engine.startDeviceMonitoring();
+
+      plugged = false;
+      listeners.get('devicechange')?.();
+      await new Promise((r) => setTimeout(r, 420));
+
+      assert.strictEqual(engine.currentOutputDeviceId, 'default');
+      assert.ok(events.some((e) => e.deviceId === 'default'));
+      const unpluggedAutoEq = await engine.applyAutoEqForDevice(
+        { deviceId: 'default', label: 'System Default Output' },
+        bindings,
+        ''
+      );
+      assert.strictEqual(unpluggedAutoEq.reason, 'bypassed');
+      assert.strictEqual(engine.autoEqProfile, null);
+    } finally {
+      engine.stopDeviceMonitoring();
+      engine.dispose();
+      AutoEqLoader.findProfile = origFindProfile;
+      if (prevNavDesc) {
+        Object.defineProperty(globalThis, 'navigator', prevNavDesc);
+      } else {
+        delete globalThis.navigator;
+      }
+    }
   });
 });

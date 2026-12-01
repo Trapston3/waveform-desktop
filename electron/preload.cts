@@ -113,6 +113,15 @@ export interface ElectronAPI {
     title?: string | null;
     autoplay?: boolean;
   }) => Promise<any>;
+  nativeAudioLoadHttp: (payload: {
+    trackId: string;
+    url: string;
+    headers?: Record<string, string> | null;
+    mimeHint?: string | null;
+    durationMs?: number | null;
+    title?: string | null;
+    autoplay?: boolean;
+  }) => Promise<any>;
   nativeAudioLoadYoutube: (payload: {
     trackId: string;
     videoId: string;
@@ -125,6 +134,14 @@ export interface ElectronAPI {
   nativeAudioPreloadNextLocal: (payload: {
     trackId: string;
     filePath: string;
+    title?: string | null;
+  }) => Promise<any>;
+  nativeAudioPreloadNextHttp: (payload: {
+    trackId: string;
+    url: string;
+    headers?: Record<string, string> | null;
+    mimeHint?: string | null;
+    durationMs?: number | null;
     title?: string | null;
   }) => Promise<any>;
   nativeAudioPlay: () => Promise<boolean>;
@@ -353,6 +370,15 @@ const electronAPI: ElectronAPI = {
     title?: string | null;
     autoplay?: boolean;
   }) => ipcRenderer.invoke('native-audio:loadLocal', payload),
+  nativeAudioLoadHttp: (payload: {
+    trackId: string;
+    url: string;
+    headers?: Record<string, string> | null;
+    mimeHint?: string | null;
+    durationMs?: number | null;
+    title?: string | null;
+    autoplay?: boolean;
+  }) => ipcRenderer.invoke('native-audio:loadHttp', payload),
   nativeAudioLoadYoutube: (payload: {
     trackId: string;
     videoId: string;
@@ -367,6 +393,14 @@ const electronAPI: ElectronAPI = {
     filePath: string;
     title?: string | null;
   }) => ipcRenderer.invoke('native-audio:preloadNextLocal', payload),
+  nativeAudioPreloadNextHttp: (payload: {
+    trackId: string;
+    url: string;
+    headers?: Record<string, string> | null;
+    mimeHint?: string | null;
+    durationMs?: number | null;
+    title?: string | null;
+  }) => ipcRenderer.invoke('native-audio:preloadNextHttp', payload),
   nativeAudioPlay: () => ipcRenderer.invoke('native-audio:play'),
   nativeAudioPause: () => ipcRenderer.invoke('native-audio:pause'),
   nativeAudioStop: () => ipcRenderer.invoke('native-audio:stop'),

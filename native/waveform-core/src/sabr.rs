@@ -1,12 +1,12 @@
 //! Pure-Rust YouTube SABR / UMP streaming client, InnerTube player client rotation,
 //! WebM EBML cluster inspection, exponential-backoff stall recovery, and `MediaSource` adapter.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::io::{Error as IoError, ErrorKind, Read, Seek, SeekFrom};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use parking_lot::RwLock;
+use parking_lot::{Mutex as FastMutex, RwLock};
 use serde::{Deserialize, Serialize};
 use symphonia::core::io::MediaSource;
 
@@ -258,6 +258,32 @@ fn build_http_agent(timeout_secs: u64) -> ureq::Agent {
     config.into()
 }
 
+fn build_range_agent(timeout_secs: u64) -> ureq::Agent {
+    let config = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .timeout_global(Some(Duration::from_secs(timeout_secs)))
+        .build();
+    config.into()
+}
+
+fn is_googlevideo_host(url: &str) -> bool {
+    let without_scheme = url
+        .split_once("://")
+        .map(|(_, rest)| rest)
+        .unwrap_or(url);
+    let host_port = without_scheme.split(['/', '?', '#']).next().unwrap_or("");
+    let host = host_port.split(':').next().unwrap_or("").to_ascii_lowercase();
+    host == "googlevideo.com" || host.ends_with(".googlevideo.com")
+}
+
+fn parse_content_range_total(header_val: &str) -> Option<u64> {
+    let total_str = header_val.trim().rsplit('/').next()?.trim();
+    if total_str == "*" {
+        return None;
+    }
+    total_str.parse::<u64>().ok()
+}
+
 /// Query YouTube InnerTube `/youtubei/v1/player` rotating client profiles with cookie & PO token support.
 pub fn resolve_youtube_stream(
     video_id: &str,
@@ -445,37 +471,135 @@ fn fetch_visitor_data_best_effort(agent: &ureq::Agent) -> Option<String> {
     find_cg(&parsed)
 }
 
-/// Infer file extension hint (`webm` or `m4a`) from MIME type for Symphonia probing.
+/// Infer file extension hint from MIME type or path for Symphonia probing.
 pub fn ext_hint_for_mime(mime: &str) -> &'static str {
     let lower = mime.to_ascii_lowercase();
-    if lower.contains("webm") || lower.contains("opus") {
+    if lower.contains("webm") || lower.contains("matroska") {
         "webm"
-    } else if lower.contains("mp4") || lower.contains("aac") {
+    } else if lower.contains("mp4") || lower.contains("m4a") || lower.contains("mp4a") {
         "m4a"
-    } else if lower.contains("ogg") {
+    } else if lower.contains("aac") {
+        "aac"
+    } else if lower.contains("flac") {
+        "flac"
+    } else if lower.contains("ogg") || lower.contains("opus") {
         "ogg"
+    } else if lower.contains("mpeg") || lower.contains("mp3") {
+        "mp3"
+    } else if lower.contains("wav") || lower.contains("wave") {
+        "wav"
     } else {
         "webm"
     }
 }
 
-/// Chunked seekable `MediaSource` backed by HTTP byte-range prefetching + UMP/SABR fallback recovery.
-pub struct SabrHttpMediaSource {
-    resolved: ResolvedYouTubeStream,
+pub type RefreshStreamUrlFn = Arc<dyn Fn() -> Result<String, String> + Send + Sync>;
+
+const HTTP_CHUNK_SIZE: u64 = 256 * 1024;
+const HTTP_MAX_CACHED_CHUNKS: usize = 32; // 8 MiB rolling cache with pinned header chunk 0
+const PROGRESSIVE_SEEK_DRAIN_CAP: usize = 16 * 1024 * 1024;
+
+struct ProgressiveStreamState {
+    reader: FastMutex<Box<dyn Read + Send>>,
+    buffer: Vec<u8>,
+    eof: bool,
+}
+
+/// Chunked seekable `MediaSource` backed by HTTP byte-range prefetching (`206 Partial Content`)
+/// with automatic `200 OK` / chunked-transfer progressive streaming fallback, redirect & header
+/// sanitization, URL refresh on 403/410, and header-pinned LRU chunk caching.
+pub struct HttpRangeMediaSource {
+    url: String,
+    headers: Vec<(String, String)>,
+    user_agent: String,
+    content_type: Option<String>,
+    refresh_cb: Option<RefreshStreamUrlFn>,
+    refreshed_once: bool,
+    ext_override: Option<&'static str>,
+    duration_ms: u64,
     agent: ureq::Agent,
     pos: u64,
     total_len: Option<u64>,
     chunks: BTreeMap<u64, Vec<u8>>,
+    chunk_lru: VecDeque<u64>,
     chunk_size: u64,
+    progressive: Option<ProgressiveStreamState>,
     telemetry: Arc<RwLock<SabrTelemetry>>,
-    ump_fallback_buf: Option<Vec<u8>>,
-    sabr_started_at: Option<Instant>,
-    sabr_rn: u32,
 }
 
-impl SabrHttpMediaSource {
+/// Backwards-compatible alias for YouTube & generic HTTP streaming media sources.
+pub type SabrHttpMediaSource = HttpRangeMediaSource;
+
+impl HttpRangeMediaSource {
+    pub fn from_http(
+        url: impl Into<String>,
+        headers: Vec<(String, String)>,
+        mime_hint: Option<String>,
+        duration_ms: u64,
+        refresh_cb: Option<RefreshStreamUrlFn>,
+    ) -> Self {
+        let raw_url = url.into();
+        let default_ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36".to_string();
+        let user_agent = headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("user-agent"))
+            .map(|(_, v)| v.clone())
+            .filter(|v| !v.trim().is_empty())
+            .unwrap_or(default_ua);
+        let ext_override = mime_hint.as_deref().map(ext_hint_for_mime);
+        let telemetry = Arc::new(RwLock::new(SabrTelemetry {
+            video_id: raw_url.clone(),
+            client: "HTTP".to_string(),
+            format_itag: 0,
+            mime_type: mime_hint.clone().unwrap_or_default(),
+            bitrate: 0,
+            bytes_downloaded: 0,
+            content_length: None,
+            stream_duration_ms: duration_ms,
+            rebuffer_count: 0,
+            recovery_count: 0,
+            seek_count: 0,
+            using_sabr_fallback: false,
+            last_error: None,
+        }));
+
+        Self {
+            url: raw_url,
+            headers,
+            user_agent,
+            content_type: mime_hint,
+            refresh_cb,
+            refreshed_once: false,
+            ext_override,
+            duration_ms,
+            agent: build_range_agent(20),
+            pos: 0,
+            total_len: None,
+            chunks: BTreeMap::new(),
+            chunk_lru: VecDeque::new(),
+            chunk_size: HTTP_CHUNK_SIZE,
+            progressive: None,
+            telemetry,
+        }
+    }
+
     pub fn connect(video_id: &str, opts: &SabrStreamOptions) -> Result<Self, String> {
         let resolved = resolve_youtube_stream(video_id, opts)?;
+        let Some(direct_url) = resolved.format.url.as_ref().cloned() else {
+            return Err(format!(
+                "SABR_REQUIRES_PROXY: YouTube client {} omitted direct URL for {video_id}; route via Electron SABR proxy",
+                resolved.client
+            ));
+        };
+
+        let mut headers = Vec::new();
+        headers.push(("User-Agent".to_string(), resolved.user_agent.clone()));
+        if let Some(ref cookie) = resolved.cookie {
+            if !cookie.trim().is_empty() {
+                headers.push(("Cookie".to_string(), cookie.clone()));
+            }
+        }
+
         let telemetry = Arc::new(RwLock::new(SabrTelemetry {
             video_id: video_id.to_string(),
             client: resolved.client.clone(),
@@ -488,21 +612,38 @@ impl SabrHttpMediaSource {
             rebuffer_count: 0,
             recovery_count: 0,
             seek_count: 0,
-            using_sabr_fallback: resolved.format.url.is_none(),
+            using_sabr_fallback: false,
             last_error: None,
         }));
 
+        let vid_owned = video_id.to_string();
+        let opts_owned = opts.clone();
+        let refresh_cb: RefreshStreamUrlFn = Arc::new(move || {
+            let refreshed = resolve_youtube_stream(&vid_owned, &opts_owned)?;
+            refreshed.format.url.ok_or_else(|| {
+                format!(
+                    "SABR_REQUIRES_PROXY: refreshed YouTube stream for {vid_owned} omitted direct URL"
+                )
+            })
+        });
+
         Ok(Self {
-            agent: build_http_agent(15),
+            url: direct_url,
+            headers,
+            user_agent: resolved.user_agent,
+            content_type: Some(resolved.format.mime_type.clone()),
+            refresh_cb: Some(refresh_cb),
+            refreshed_once: false,
+            ext_override: Some(ext_hint_for_mime(&resolved.format.mime_type)),
+            duration_ms: resolved.duration_ms,
+            agent: build_range_agent(20),
             pos: 0,
             total_len: resolved.format.content_length,
             chunks: BTreeMap::new(),
-            chunk_size: 256 * 1024,
-            resolved,
+            chunk_lru: VecDeque::new(),
+            chunk_size: HTTP_CHUNK_SIZE,
+            progressive: None,
             telemetry,
-            ump_fallback_buf: None,
-            sabr_started_at: None,
-            sabr_rn: 0,
         })
     }
 
@@ -511,45 +652,192 @@ impl SabrHttpMediaSource {
     }
 
     pub fn ext_hint(&self) -> &'static str {
-        ext_hint_for_mime(&self.resolved.format.mime_type)
+        if let Some(ext) = self.ext_override {
+            return ext;
+        }
+        self.content_type
+            .as_deref()
+            .map(ext_hint_for_mime)
+            .unwrap_or("webm")
+    }
+
+    pub fn content_type(&self) -> Option<&str> {
+        self.content_type.as_deref()
     }
 
     pub fn duration_ms(&self) -> u64 {
-        self.resolved.duration_ms
+        self.duration_ms
     }
 
-    fn fetch_range_with_retry(&mut self, start: u64, end_inclusive: u64) -> Result<Vec<u8>, IoError> {
-        if let Some(url) = self.resolved.format.url.as_ref().cloned() {
-            let mut backoff_ms = 250u64;
-            for attempt in 0..3u32 {
-                let range_hdr = format!("bytes={start}-{end_inclusive}");
-                let mut req = self
-                    .agent
-                    .get(&url)
-                    .header("User-Agent", &self.resolved.user_agent)
-                    .header("Range", &range_hdr);
-                if let Some(ref cookie) = self.resolved.cookie {
-                    if !cookie.trim().is_empty() {
-                        req = req.header("Cookie", cookie);
+    /// Prefetch container header bytes without mutating stream read position so magic-byte sniffing
+    /// and HTTP `Content-Type`/`Content-Range` discovery complete before Symphonia probes.
+    pub fn peek_header(&mut self, max_len: usize) -> Vec<u8> {
+        let wanted = max_len.clamp(16, 4096);
+        let _ = self.ensure_chunk_or_progressive(0);
+        if let Some(ref mut prog) = self.progressive {
+            let _ = Self::fill_progressive_to(prog, wanted, &self.telemetry);
+            let n = prog.buffer.len().min(wanted);
+            return prog.buffer[..n].to_vec();
+        }
+        if let Some(chunk0) = self.chunks.get(&0) {
+            let n = chunk0.len().min(wanted);
+            return chunk0[..n].to_vec();
+        }
+        Vec::new()
+    }
+
+    fn apply_headers(
+        &self,
+        mut req: ureq::RequestBuilder<ureq::typestate::WithoutBody>,
+        url: &str,
+    ) -> ureq::RequestBuilder<ureq::typestate::WithoutBody> {
+        let strip_origin_referer = is_googlevideo_host(url);
+        let mut has_ua = false;
+        for (name, value) in &self.headers {
+            let key = name.trim();
+            if key.is_empty()
+                || key.eq_ignore_ascii_case("range")
+                || key.eq_ignore_ascii_case("host")
+                || key.eq_ignore_ascii_case("content-length")
+                || key.eq_ignore_ascii_case("connection")
+            {
+                continue;
+            }
+            if strip_origin_referer
+                && (key.eq_ignore_ascii_case("origin") || key.eq_ignore_ascii_case("referer"))
+            {
+                continue;
+            }
+            if key.eq_ignore_ascii_case("user-agent") {
+                has_ua = true;
+            }
+            req = req.header(key, value.as_str());
+        }
+        if !has_ua {
+            req = req.header("User-Agent", &self.user_agent);
+        }
+        req
+    }
+
+    fn record_chunk(&mut self, chunk_idx: u64, data: Vec<u8>) {
+        if self.chunks.contains_key(&chunk_idx) {
+            self.chunks.insert(chunk_idx, data);
+            self.touch_lru(chunk_idx);
+            return;
+        }
+        let last_chunk_idx = self
+            .total_len
+            .filter(|&len| len > 0)
+            .map(|len| (len - 1) / self.chunk_size);
+        while self.chunks.len() >= HTTP_MAX_CACHED_CHUNKS {
+            if let Some(oldest) = self.chunk_lru.pop_front() {
+                if oldest == 0 || Some(oldest) == last_chunk_idx || oldest == chunk_idx {
+                    self.chunk_lru.push_back(oldest);
+                    if self.chunk_lru.len() <= 2 {
+                        break;
                     }
+                    continue;
                 }
-                match req.call() {
-                    Ok(mut resp) => {
+                self.chunks.remove(&oldest);
+            } else {
+                break;
+            }
+        }
+        self.chunks.insert(chunk_idx, data);
+        self.touch_lru(chunk_idx);
+    }
+
+    fn touch_lru(&mut self, chunk_idx: u64) {
+        if let Some(pos) = self.chunk_lru.iter().position(|&k| k == chunk_idx) {
+            self.chunk_lru.remove(pos);
+        }
+        self.chunk_lru.push_back(chunk_idx);
+    }
+
+    fn fill_progressive_to(
+        prog: &mut ProgressiveStreamState,
+        target_end: usize,
+        telemetry: &Arc<RwLock<SabrTelemetry>>,
+    ) -> Result<(), IoError> {
+        let mut tmp = [0u8; 32 * 1024];
+        let reader = prog.reader.get_mut();
+        while prog.buffer.len() < target_end && !prog.eof {
+            match reader.read(&mut tmp) {
+                Ok(0) => {
+                    prog.eof = true;
+                    break;
+                }
+                Ok(n) => {
+                    prog.buffer.extend_from_slice(&tmp[..n]);
+                    telemetry.write().bytes_downloaded += n as u64;
+                }
+                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                Err(e) => {
+                    telemetry.write().last_error = Some(e.to_string());
+                    return Err(e);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn fetch_chunk_or_progressive(&mut self, chunk_idx: u64) -> Result<(), IoError> {
+        let start = chunk_idx * self.chunk_size;
+        let mut end = start + self.chunk_size - 1;
+        if let Some(total) = self.total_len {
+            if total == 0 || start >= total {
+                return Ok(());
+            }
+            end = end.min(total - 1);
+        }
+
+        let mut backoff_ms = 150u64;
+        for attempt in 0..4u32 {
+            let url = self.url.clone();
+            let range_hdr = format!("bytes={start}-{end}");
+            let req = self
+                .apply_headers(self.agent.get(&url), &url)
+                .header("Range", &range_hdr);
+
+            match req.call() {
+                Ok(resp) => {
+                    let status = resp.status().as_u16();
+                    if let Some(ct) = resp
+                        .headers()
+                        .get("content-type")
+                        .and_then(|v| v.to_str().ok())
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                    {
+                        self.content_type = Some(ct.clone());
+                        if self.ext_override.is_none() {
+                            self.ext_override = Some(ext_hint_for_mime(&ct));
+                        }
+                        self.telemetry.write().mime_type = ct;
+                    }
+
+                    if status == 206 {
                         if let Some(cr) = resp
                             .headers()
                             .get("content-range")
                             .and_then(|v| v.to_str().ok())
                         {
-                            if let Some(total) = cr.rsplit('/').next().and_then(|n| n.parse::<u64>().ok())
-                            {
+                            if let Some(total) = parse_content_range_total(cr) {
                                 self.total_len = Some(total);
                                 self.telemetry.write().content_length = Some(total);
                             }
                         }
-                        match resp.body_mut().read_to_vec() {
+                        let (_, body) = resp.into_parts();
+                        match body.into_with_config().limit(16 * 1024 * 1024).read_to_vec() {
                             Ok(bytes) => {
                                 self.telemetry.write().bytes_downloaded += bytes.len() as u64;
-                                return Ok(bytes);
+                                if bytes.len() < self.chunk_size as usize && self.total_len.is_none()
+                                {
+                                    self.total_len = Some(start + bytes.len() as u64);
+                                    self.telemetry.write().content_length = self.total_len;
+                                }
+                                self.record_chunk(chunk_idx, bytes);
+                                return Ok(());
                             }
                             Err(e) => {
                                 let mut t = self.telemetry.write();
@@ -557,116 +845,100 @@ impl SabrHttpMediaSource {
                                 t.last_error = Some(e.to_string());
                             }
                         }
-                    }
-                    Err(e) => {
+                    } else if status == 200 {
+                        // Server ignored Range (e.g. chunked transfer or dynamic proxy): switch to progressive buffering!
+                        if let Some(cl) = resp
+                            .headers()
+                            .get("content-length")
+                            .and_then(|v| v.to_str().ok())
+                            .and_then(|s| s.trim().parse::<u64>().ok())
+                        {
+                            self.total_len = Some(cl);
+                            self.telemetry.write().content_length = Some(cl);
+                        }
+                        let (_, body) = resp.into_parts();
+                        let reader = body.into_with_config().limit(u64::MAX).reader();
+                        let mut prog = ProgressiveStreamState {
+                            reader: FastMutex::new(Box::new(reader)),
+                            buffer: Vec::with_capacity(64 * 1024),
+                            eof: false,
+                        };
+                        let initial_target = ((start as usize).saturating_add(64 * 1024))
+                            .min(PROGRESSIVE_SEEK_DRAIN_CAP);
+                        Self::fill_progressive_to(&mut prog, initial_target, &self.telemetry)?;
+                        if prog.eof && self.total_len.is_none() {
+                            self.total_len = Some(prog.buffer.len() as u64);
+                            self.telemetry.write().content_length = self.total_len;
+                        }
+                        self.progressive = Some(prog);
+                        return Ok(());
+                    } else if status == 416 {
+                        if let Some(cr) = resp
+                            .headers()
+                            .get("content-range")
+                            .and_then(|v| v.to_str().ok())
+                        {
+                            if let Some(total) = parse_content_range_total(cr) {
+                                self.total_len = Some(total);
+                                self.telemetry.write().content_length = Some(total);
+                            }
+                        }
+                        return Ok(());
+                    } else if (status == 403 || status == 410) && !self.refreshed_once {
+                        if let Some(ref refresh_cb) = self.refresh_cb {
+                            if let Ok(new_url) = refresh_cb() {
+                                self.url = new_url;
+                                self.refreshed_once = true;
+                                self.telemetry.write().recovery_count += 1;
+                                continue;
+                            }
+                        }
+                        let msg = format!("HTTP {status} from stream server");
+                        self.telemetry.write().last_error = Some(msg.clone());
+                        return Err(IoError::new(ErrorKind::PermissionDenied, msg));
+                    } else if status == 429 || status >= 500 {
                         let mut t = self.telemetry.write();
                         t.rebuffer_count += 1;
-                        t.recovery_count += 1;
-                        t.last_error = Some(e.to_string());
+                        t.last_error = Some(format!("Transient HTTP {status}"));
+                    } else {
+                        let msg = format!("HTTP {status} fetching range {range_hdr}");
+                        self.telemetry.write().last_error = Some(msg.clone());
+                        return Err(IoError::new(ErrorKind::Other, msg));
                     }
                 }
-                if attempt < 2 {
-                    std::thread::sleep(Duration::from_millis(backoff_ms));
-                    backoff_ms = (backoff_ms * 2).min(2000);
+                Err(e) => {
+                    let mut t = self.telemetry.write();
+                    t.rebuffer_count += 1;
+                    t.recovery_count += 1;
+                    t.last_error = Some(e.to_string());
                 }
             }
-        }
 
-        // SABR/UMP fallback path if direct URL failed or was absent.
-        if let Some(sabr_url) = self.resolved.server_abr_url.as_ref().cloned() {
-            self.telemetry.write().using_sabr_fallback = true;
-            let bytes = self.fetch_sabr_ump_media(&sabr_url, start, end_inclusive)?;
-            if !bytes.is_empty() {
-                return Ok(bytes);
+            if attempt < 3 {
+                std::thread::sleep(Duration::from_millis(backoff_ms));
+                backoff_ms = (backoff_ms * 2).min(1500);
             }
         }
 
         Err(IoError::new(
             ErrorKind::Other,
-            "YouTube stream fetch failed after retries",
+            self.telemetry
+                .read()
+                .last_error
+                .clone()
+                .unwrap_or_else(|| "HTTP audio stream fetch failed after retries".to_string()),
         ))
     }
 
-    fn fetch_sabr_ump_media(
-        &mut self,
-        sabr_url: &str,
-        start: u64,
-        end_inclusive: u64,
-    ) -> Result<Vec<u8>, IoError> {
-        if let Some(ref cached) = self.ump_fallback_buf {
-            let s = (start as usize).min(cached.len());
-            let e = ((end_inclusive as usize) + 1).min(cached.len());
-            return Ok(cached[s..e].to_vec());
+    fn ensure_chunk_or_progressive(&mut self, chunk_idx: u64) -> Result<(), IoError> {
+        if self.progressive.is_some() || self.chunks.contains_key(&chunk_idx) {
+            return Ok(());
         }
-
-        let rn = self.sabr_rn;
-        self.sabr_rn += 1;
-        let sep = if sabr_url.contains('?') { '&' } else { '?' };
-        let url = format!("{sabr_url}{sep}rn={rn}&rbuf=0");
-        let empty_body: &[u8] = &[];
-        let mut resp = self
-            .agent
-            .post(&url)
-            .header("User-Agent", &self.resolved.user_agent)
-            .header("Content-Type", "application/x-protobuf")
-            .header("Range", &format!("bytes={start}-{end_inclusive}"))
-            .send(empty_body)
-            .map_err(|e| IoError::new(ErrorKind::Other, format!("SABR UMP request failed: {e}")))?;
-
-        let raw = resp
-            .body_mut()
-            .read_to_vec()
-            .map_err(|e| IoError::new(ErrorKind::Other, format!("SABR UMP body read failed: {e}")))?;
-        let parts = parse_ump_parts(&raw)
-            .map_err(|e| IoError::new(ErrorKind::InvalidData, e))?;
-
-        let mut media_out = Vec::new();
-        for part in parts {
-            if part.part_type == UMP_MEDIA && part.data.len() > 1 {
-                // Skip leading headerId varint byte on UMP MEDIA part
-                let (_, payload_start) = read_ump_varint(&part.data, 0).unwrap_or((0, 0));
-                media_out.extend_from_slice(&part.data[payload_start..]);
-            }
-        }
-        self.telemetry.write().bytes_downloaded += media_out.len() as u64;
-        let _ = self.sabr_started_at.get_or_insert_with(Instant::now);
-        Ok(media_out)
-    }
-
-    fn ensure_chunk(&mut self, chunk_idx: u64) -> Result<&[u8], IoError> {
-        if !self.chunks.contains_key(&chunk_idx) {
-            let start = chunk_idx * self.chunk_size;
-            let mut end = start + self.chunk_size - 1;
-            if let Some(total) = self.total_len {
-                if total == 0 || start >= total {
-                    return Ok(&[]);
-                }
-                end = end.min(total - 1);
-            }
-            let data = self.fetch_range_with_retry(start, end)?;
-            if data.len() < self.chunk_size as usize && self.total_len.is_none() {
-                self.total_len = Some(start + data.len() as u64);
-                self.telemetry.write().content_length = self.total_len;
-            }
-            // Keep bounded LRU of <= 24 chunks (~6 MiB) in RAM.
-            while self.chunks.len() >= 24 {
-                if let Some(&first_key) = self.chunks.keys().next() {
-                    if first_key != chunk_idx {
-                        self.chunks.remove(&first_key);
-                    } else {
-                        break;
-                    }
-                } else {
-                    break;
-                }
-            }
-            self.chunks.insert(chunk_idx, data);
-        }
-        Ok(self.chunks.get(&chunk_idx).map(|v| v.as_slice()).unwrap_or(&[]))
+        self.fetch_chunk_or_progressive(chunk_idx)
     }
 }
 
-impl Read for SabrHttpMediaSource {
+impl Read for HttpRangeMediaSource {
     fn read(&mut self, buf: &mut [u8]) -> Result<usize, IoError> {
         if buf.is_empty() {
             return Ok(0);
@@ -676,9 +948,45 @@ impl Read for SabrHttpMediaSource {
                 return Ok(0);
             }
         }
+
+        if self.progressive.is_none() && self.chunks.is_empty() {
+            self.fetch_chunk_or_progressive(0)?;
+        }
+
+        if let Some(mut prog) = self.progressive.take() {
+            let target_end = (self.pos as usize).saturating_add(buf.len());
+            let fill_res = Self::fill_progressive_to(&mut prog, target_end, &self.telemetry);
+            if prog.eof && self.total_len.is_none() {
+                self.total_len = Some(prog.buffer.len() as u64);
+                self.telemetry.write().content_length = self.total_len;
+            }
+            let start = self.pos as usize;
+            let copied = if start < prog.buffer.len() {
+                let avail = prog.buffer.len() - start;
+                let n = avail.min(buf.len());
+                buf[..n].copy_from_slice(&prog.buffer[start..start + n]);
+                self.pos += n as u64;
+                n
+            } else {
+                0
+            };
+            self.progressive = Some(prog);
+            fill_res?;
+            return Ok(copied);
+        }
+
         let chunk_idx = self.pos / self.chunk_size;
         let offset_in_chunk = (self.pos % self.chunk_size) as usize;
-        let chunk = self.ensure_chunk(chunk_idx)?;
+        self.ensure_chunk_or_progressive(chunk_idx)?;
+
+        if self.progressive.is_some() {
+            return self.read(buf);
+        }
+
+        self.touch_lru(chunk_idx);
+        let Some(chunk) = self.chunks.get(&chunk_idx) else {
+            return Ok(0);
+        };
         if offset_in_chunk >= chunk.len() {
             return Ok(0);
         }
@@ -690,13 +998,19 @@ impl Read for SabrHttpMediaSource {
     }
 }
 
-impl Seek for SabrHttpMediaSource {
+impl Seek for HttpRangeMediaSource {
     fn seek(&mut self, style: SeekFrom) -> Result<u64, IoError> {
         let next = match style {
             SeekFrom::Start(p) => p as i64,
             SeekFrom::Current(d) => self.pos as i64 + d,
             SeekFrom::End(d) => {
-                let len = self.total_len.ok_or_else(|| {
+                let known_len = self.total_len.or_else(|| {
+                    self.progressive
+                        .as_ref()
+                        .filter(|p| p.eof)
+                        .map(|p| p.buffer.len() as u64)
+                });
+                let len = known_len.ok_or_else(|| {
                     IoError::new(ErrorKind::Unsupported, "SeekFrom::End unknown length")
                 })?;
                 len as i64 + d
@@ -705,19 +1019,47 @@ impl Seek for SabrHttpMediaSource {
         if next < 0 {
             return Err(IoError::new(ErrorKind::InvalidInput, "Negative seek offset"));
         }
-        self.pos = next as u64;
+        let target = next as u64;
+        if let Some(mut prog) = self.progressive.take() {
+            if !prog.eof && (target as usize) > prog.buffer.len() {
+                if (target as usize) - prog.buffer.len() <= PROGRESSIVE_SEEK_DRAIN_CAP {
+                    let res =
+                        Self::fill_progressive_to(&mut prog, target as usize, &self.telemetry);
+                    if prog.eof && self.total_len.is_none() {
+                        self.total_len = Some(prog.buffer.len() as u64);
+                        self.telemetry.write().content_length = self.total_len;
+                    }
+                    self.progressive = Some(prog);
+                    res?;
+                } else {
+                    self.progressive = Some(prog);
+                    return Err(IoError::new(
+                        ErrorKind::Unsupported,
+                        "Forward seek exceeds non-range progressive buffer limit",
+                    ));
+                }
+            } else {
+                self.progressive = Some(prog);
+            }
+        }
+        self.pos = target;
         self.telemetry.write().seek_count += 1;
         Ok(self.pos)
     }
 }
 
-impl MediaSource for SabrHttpMediaSource {
+impl MediaSource for HttpRangeMediaSource {
     fn is_seekable(&self) -> bool {
-        true
+        self.total_len.is_some() || self.progressive.as_ref().is_some_and(|p| p.eof)
     }
 
     fn byte_len(&self) -> Option<u64> {
-        self.total_len
+        self.total_len.or_else(|| {
+            self.progressive
+                .as_ref()
+                .filter(|p| p.eof)
+                .map(|p| p.buffer.len() as u64)
+        })
     }
 }
 

@@ -1,8 +1,10 @@
 // Style: CRTScanline
 // Variations:
-//  0: 'p31-green' (default) - true opaque #030605 phosphor CRT glass, luminous P31 green phosphor text
-//  1: 'p3-amber'            - true opaque #070503 amber CRT glass, warm P3 amber terminal phosphor
-//  2: 'trinitron-rgb'       - true opaque #050709 Trinitron glass, aperture-grille RGB chromatic subpixel shift
+//  0: 'p31-green' (default)       - true opaque #030605 phosphor CRT glass, luminous P31 green phosphor text
+//  1: 'p3-amber'                  - true opaque #070503 amber CRT glass, warm P3 amber terminal phosphor
+//  2: 'trinitron-rgb'             - true opaque #050709 Trinitron glass, aperture-grille RGB chromatic subpixel shift
+//  3: 'halftone-phosphor-green'   - Halftone 002-phosphor P31 green (#5EF296 on #08110B) + persistence trails
+//  4: 'halftone-phosphor-amber'   - Halftone 002-phosphor P3 amber (#FFB347 on #120D06) + persistence trails
 
 import type { StyleFrameContext } from '../../core/models';
 import { isBlankOrInstrumentalLineText } from '../../core/lrcParser';
@@ -20,6 +22,12 @@ import {
   type StyleMeasurementSpec,
 } from '../styleInterface';
 
+interface PhosphorGhostSlot {
+  text: string;
+  alpha: number;
+  offsetY: number;
+}
+
 export class CRTScanlineStyle implements ILyricVisualStyle {
   readonly id = 'CRTScanline' as const;
   readonly name = 'CRT Scanline';
@@ -28,11 +36,27 @@ export class CRTScanlineStyle implements ILyricVisualStyle {
   private scrollY = 0;
   private initialized = false;
   private lastKnownActiveIdx = -1;
+  private prevActiveLineIdx = -1;
+  private prevActiveText = '';
+  // Pre-allocated 3-slot phosphor persistence trail ring (zero GC)
+  private readonly ghosts: PhosphorGhostSlot[] = [
+    { text: '', alpha: 0, offsetY: 0 },
+    { text: '', alpha: 0, offsetY: 0 },
+    { text: '', alpha: 0, offsetY: 0 },
+  ];
+  private ghostWriteIdx = 0;
 
-  getVariationIndex(variationId?: string): 0 | 1 | 2 {
+  getVariationIndex(variationId?: string): 0 | 1 | 2 | 3 | 4 {
     if (variationId === 'p3-amber') return 1;
     if (variationId === 'trinitron-rgb') return 2;
+    if (variationId === 'halftone-phosphor-green') return 3;
+    if (variationId === 'halftone-phosphor-amber') return 4;
     return 0;
+  }
+
+  getWebGlEffect(frame: StyleFrameContext) {
+    const varIdx = this.getVariationIndex(frame?.variationId);
+    return varIdx >= 3 ? ('none' as const) : this.webGlEffect;
   }
 
   getMeasurementSpec(frame: StyleFrameContext): StyleMeasurementSpec {
@@ -50,6 +74,12 @@ export class CRTScanlineStyle implements ILyricVisualStyle {
     this.scrollY = 0;
     this.initialized = false;
     this.lastKnownActiveIdx = -1;
+    this.prevActiveLineIdx = -1;
+    this.prevActiveText = '';
+    for (let i = 0; i < this.ghosts.length; i++) {
+      this.ghosts[i].alpha = 0;
+      this.ghosts[i].text = '';
+    }
   }
 
   render(
@@ -60,6 +90,10 @@ export class CRTScanlineStyle implements ILyricVisualStyle {
   ): void {
     const isTransparent = isTransparentStage(frame);
     const varIdx = this.getVariationIndex(frame.variationId);
+    if (varIdx >= 3) {
+      this.renderHalftonePhosphor(ctx, frame, width, height, isTransparent, varIdx === 4);
+      return;
+    }
     const bgAlpha =
       typeof frame.backgroundOpacity === 'number' && Number.isFinite(frame.backgroundOpacity)
         ? clamp01(frame.backgroundOpacity)
@@ -350,6 +384,294 @@ export class CRTScanlineStyle implements ILyricVisualStyle {
 
     if (showInstrumental && !isBrowsing) {
       drawInstrumentalIndicator(ctx, frame, width, height, phosphor);
+    }
+  }
+
+  private renderHalftonePhosphor(
+    ctx: CanvasRenderingContext2D,
+    frame: StyleFrameContext,
+    width: number,
+    height: number,
+    isTransparent: boolean,
+    isAmber: boolean
+  ): void {
+    const groundHex = isAmber ? '#120D06' : '#08110B';
+    const phosphorHex = isAmber ? '#FFB347' : '#5EF296';
+    const phosphorDim = isAmber ? 'rgba(255, 179, 71, 0.34)' : 'rgba(94, 242, 150, 0.34)';
+    const phosphorRule = isAmber ? 'rgba(255, 179, 71, 0.18)' : 'rgba(94, 242, 150, 0.18)';
+    const monoFamily = `"JetBrains Mono", ${frame.fontFamily}`;
+
+    const bgAlpha =
+      typeof frame.backgroundOpacity === 'number' && Number.isFinite(frame.backgroundOpacity)
+        ? clamp01(frame.backgroundOpacity)
+        : 0.96;
+
+    const dt = Math.max(0.008, Math.min(0.08, frame.deltaSeconds || 1 / 60));
+    for (let i = 0; i < this.ghosts.length; i++) {
+      if (this.ghosts[i].alpha > 0) {
+        this.ghosts[i].alpha = Math.max(0, this.ghosts[i].alpha - dt * (frame.reduceMotion ? 1.5 : 0.48));
+        this.ghosts[i].offsetY -= dt * (frame.reduceMotion ? 0 : 12);
+      }
+    }
+
+    if (!isTransparent) {
+      ctx.save();
+      ctx.globalAlpha = bgAlpha;
+      ctx.fillStyle = groundHex;
+      ctx.fillRect(0, 0, width, height);
+
+      // Crisp 1px horizontal phosphor scanlines every 3px
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.30)';
+      for (let y = 0; y < height; y += 3) {
+        ctx.fillRect(0, y, width, 1);
+      }
+
+      // Subtle inner phosphor frame rule
+      ctx.strokeStyle = phosphorRule;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(14, 14, Math.max(10, width - 28), Math.max(10, height - 28));
+      ctx.restore();
+    }
+
+    const layout = frame.layout;
+    if (!layout || layout.lines.length === 0) {
+      if (frame.isInstrumentalGap) {
+        drawInstrumentalIndicator(ctx, frame, width, height, phosphorHex);
+      } else {
+        drawEmptyState(ctx, frame, width, height, 'HALFTONE // PHOSPHOR STANDBY');
+      }
+      return;
+    }
+
+    const isLineBlank = (idx: number): boolean =>
+      idx < 0 ||
+      idx >= layout.lines.length ||
+      isBlankOrInstrumentalLineText(frame.lyrics?.lines[idx]?.text ?? layout.lines[idx].text);
+
+    let firstNonBlankIdx = -1;
+    for (let i = 0; i < layout.lines.length; i++) {
+      if (!isLineBlank(i)) {
+        firstNonBlankIdx = i;
+        break;
+      }
+    }
+    if (firstNonBlankIdx < 0) {
+      drawInstrumentalIndicator(ctx, frame, width, height, phosphorHex);
+      return;
+    }
+
+    const activeLineIsBlank =
+      frame.activeLineIndex >= 0 &&
+      frame.activeLineIndex < layout.lines.length &&
+      isLineBlank(frame.activeLineIndex);
+    const hasActiveLine =
+      frame.activeLineIndex >= 0 &&
+      frame.activeLineIndex < layout.lines.length &&
+      !activeLineIsBlank;
+    if (hasActiveLine) {
+      if (
+        this.prevActiveLineIdx >= 0 &&
+        this.prevActiveLineIdx !== frame.activeLineIndex &&
+        this.prevActiveText
+      ) {
+        const slot = this.ghosts[this.ghostWriteIdx % this.ghosts.length];
+        slot.text = this.prevActiveText;
+        slot.alpha = frame.reduceMotion ? 0 : 0.38;
+        slot.offsetY = -6;
+        this.ghostWriteIdx = (this.ghostWriteIdx + 1) % this.ghosts.length;
+      }
+      this.prevActiveLineIdx = frame.activeLineIndex;
+      this.prevActiveText = layout.lines[frame.activeLineIndex].text;
+      this.lastKnownActiveIdx = frame.activeLineIndex;
+    }
+
+    const fallbackIdx =
+      typeof frame.lastActiveLineIndex === 'number' &&
+      frame.lastActiveLineIndex >= 0 &&
+      !isLineBlank(frame.lastActiveLineIndex)
+        ? frame.lastActiveLineIndex
+        : this.lastKnownActiveIdx >= 0 && !isLineBlank(this.lastKnownActiveIdx)
+        ? this.lastKnownActiveIdx
+        : firstNonBlankIdx;
+    let scrollIdx = Math.max(
+      0,
+      Math.min(layout.lines.length - 1, hasActiveLine ? frame.activeLineIndex : fallbackIdx)
+    );
+    while (scrollIdx > 0 && isLineBlank(scrollIdx)) scrollIdx--;
+    if (isLineBlank(scrollIdx)) scrollIdx = firstNonBlankIdx;
+
+    const activeLine = layout.lines[scrollIdx];
+    const targetScrollY = activeLine.y + activeLine.height * 0.5;
+
+    if (!this.initialized || frame.didSeekThisFrame || frame.reduceMotion) {
+      this.scrollY = targetScrollY;
+      this.initialized = true;
+    } else {
+      const rate = Math.min(1, Math.max(0.016, frame.deltaSeconds) * 9.0);
+      this.scrollY += (targetScrollY - this.scrollY) * rate;
+    }
+
+    const manualScroll =
+      typeof frame.manualScrollY === 'number' && Number.isFinite(frame.manualScrollY)
+        ? frame.manualScrollY
+        : 0;
+    const effectiveScrollY = this.scrollY + manualScroll;
+    const isBrowsing = frame.isFollowingPlayback === false || Math.abs(manualScroll) > 3;
+
+    const focal = getFocalRect(frame, width);
+    const padX = Math.max(32, Math.round(focal.width * 0.08));
+    const cy = height * 0.47;
+    const fontSize = layout.fontSizePx;
+    const unsyncedOrLineLevel = isUnsyncedLyrics(frame) || frame.activeWordIndex < 0;
+    const isCenterAlign = frame.textAlign === 'center';
+    const hoveredIdx = typeof frame.hoveredLineIndex === 'number' ? frame.hoveredLineIndex : -1;
+
+    ctx.save();
+    if (focal.left > 0) {
+      ctx.translate(focal.left, 0);
+    }
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+
+    if (!isTransparent) {
+      ctx.font = `600 11px ${monoFamily}`;
+      ctx.fillStyle = phosphorHex;
+      ctx.globalAlpha = 0.85;
+      const phType = isAmber ? 'P3-AMBER' : 'P31-GREEN';
+      const bpmLabel =
+        typeof frame.trackMetadata?.bpm === 'number' && frame.trackMetadata.bpm > 0
+          ? `${Math.round(frame.trackMetadata.bpm)}BPM`
+          : '--BPM';
+      const codecLabel = (frame.trackMetadata?.codecLabel || 'PCM').toUpperCase();
+      ctx.fillText(
+        `HALFTONE // PHOSPHOR 002 [${phType}]  ·  ${codecLabel}  ·  ${bpmLabel}`,
+        padX,
+        24
+      );
+      ctx.fillStyle = phosphorRule;
+      ctx.fillRect(padX, 42, Math.max(40, focal.width - padX * 2), 1);
+    }
+
+    // Draw decaying phosphor persistence ghost trails above center stage
+    for (let g = 0; g < this.ghosts.length; g++) {
+      const ghost = this.ghosts[g];
+      if (ghost.alpha <= 0.02 || !ghost.text) continue;
+      ctx.save();
+      ctx.font = `500 ${Math.round(fontSize * 0.82)}px ${monoFamily}`;
+      ctx.fillStyle = phosphorHex;
+      ctx.globalAlpha = ghost.alpha * frame.lineFadeAlpha;
+      const gx = isCenterAlign
+        ? Math.max(padX, (focal.width - ctx.measureText(ghost.text).width) * 0.5)
+        : padX;
+      ctx.fillText(ghost.text, gx, cy - fontSize * 1.65 + ghost.offsetY);
+      ctx.restore();
+    }
+
+    const showInstrumental = Boolean(frame.isInstrumentalGap || activeLineIsBlank);
+    for (let i = 0; i < layout.lines.length; i++) {
+      const line = layout.lines[i];
+      if (isLineBlank(i)) continue;
+      const lineCenterOffset = line.y + line.height * 0.5 - effectiveScrollY;
+      const gapOffset =
+        showInstrumental && !isBrowsing && !hasActiveLine
+          ? i <= scrollIdx
+            ? -56
+            : 56
+          : 0;
+      const screenY = cy + lineCenterOffset - line.height * 0.5 + gapOffset;
+      if (screenY + line.height < 44 || screenY > height - 42) continue;
+      if (!isBrowsing && Math.abs(i - scrollIdx) > 2) continue;
+
+      const isActive = hasActiveLine && i === frame.activeLineIndex;
+      const isHovered = i === hoveredIdx;
+      const rawLine = frame.lyrics?.lines[i];
+      const resolved = rawLine ? resolveDisplayLine(rawLine, frame.scriptMode, this.id) : null;
+      const secondaryText = line.secondaryText ?? resolved?.secondaryText ?? null;
+      const lineBaseX = isCenterAlign ? Math.max(padX, line.x) : padX;
+
+      const hitLocalX = Math.max(12, lineBaseX - fontSize);
+      const hitW = Math.min(focal.width - hitLocalX - 10, Math.max(line.width + fontSize + 24, 180));
+      frame.recordHitRect?.(i, focal.left + hitLocalX, screenY - 6, hitW, line.height + 12);
+
+      if (isHovered) {
+        ctx.save();
+        ctx.fillStyle = phosphorRule;
+        ctx.fillRect(hitLocalX, screenY - 4, hitW, line.height + 8);
+        ctx.strokeStyle = phosphorHex;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(hitLocalX, screenY - 4, hitW, line.height + 8);
+        ctx.restore();
+      }
+
+      if (isActive) {
+        const promptX = Math.max(14, lineBaseX - fontSize * 0.8);
+        ctx.font = `700 ${fontSize}px ${monoFamily}`;
+        ctx.fillStyle = phosphorHex;
+        ctx.globalAlpha = 0.95;
+        ctx.fillText('>', promptX, screenY);
+
+        for (let w = 0; w < line.words.length; w++) {
+          const word = line.words[w];
+          const wx = lineBaseX + word.x;
+          const wy = screenY + word.y;
+          const isCurrent = unsyncedOrLineLevel ? true : w === frame.activeWordIndex;
+          const isPast = !unsyncedOrLineLevel && w < frame.activeWordIndex;
+
+          ctx.save();
+          if (isCurrent || isPast) {
+            ctx.fillStyle = phosphorHex;
+            ctx.shadowColor = phosphorHex;
+            ctx.shadowBlur = isCurrent ? 9 : 4;
+            ctx.globalAlpha = (isCurrent ? 1.0 : 0.85) * frame.lineFadeAlpha;
+          } else {
+            ctx.fillStyle = phosphorDim;
+            ctx.shadowBlur = 0;
+            ctx.globalAlpha = 0.65 * frame.lineFadeAlpha;
+          }
+          ctx.fillText(word.text, wx, wy);
+          ctx.restore();
+        }
+
+        if (secondaryText) {
+          const secFont = Math.max(11, Math.round(fontSize * 0.44));
+          ctx.save();
+          ctx.font = `500 ${secFont}px ${monoFamily}`;
+          ctx.fillStyle = phosphorDim;
+          ctx.globalAlpha = 0.85 * frame.lineFadeAlpha;
+          ctx.fillText(secondaryText, lineBaseX, screenY + line.height + 4);
+          ctx.restore();
+        }
+      } else {
+        const subScale = isBrowsing ? 0.84 : 0.66;
+        const subFont = Math.max(13, Math.round(fontSize * subScale));
+        ctx.save();
+        ctx.font = `500 ${subFont}px ${monoFamily}`;
+        ctx.fillStyle = isHovered ? phosphorHex : phosphorDim;
+        ctx.globalAlpha = isHovered ? 0.85 : 0.55;
+        for (let w = 0; w < line.words.length; w++) {
+          const word = line.words[w];
+          ctx.fillText(word.text, lineBaseX + word.x * subScale, screenY + word.y * subScale);
+        }
+        ctx.restore();
+      }
+    }
+
+    if (!isTransparent) {
+      const footerY = height - 30;
+      ctx.fillStyle = phosphorRule;
+      ctx.fillRect(padX, footerY - 8, Math.max(40, focal.width - padX * 2), 1);
+      ctx.font = `600 10.5px ${monoFamily}`;
+      ctx.fillStyle = phosphorHex;
+      ctx.globalAlpha = 0.82;
+      const rmsBlocks = Math.round(clamp01(frame.audio.rmsLevel ?? 0) * 10);
+      const bar = `${'#'.repeat(rmsBlocks)}${'-'.repeat(10 - rmsBlocks)}`;
+      ctx.fillText(`SIG [${bar}]  T+${formatTimestamp(frame.timeSeconds)}`, padX, footerY);
+    }
+
+    ctx.restore();
+
+    if (showInstrumental && !isBrowsing) {
+      drawInstrumentalIndicator(ctx, frame, width, height, phosphorHex);
     }
   }
 }

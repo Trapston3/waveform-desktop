@@ -4,7 +4,7 @@
 //! and hardware clock synchronization over WASAPI Exclusive / `cpal`.
 
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -15,14 +15,17 @@ use realfft::{RealFftPlanner, RealToComplex};
 use serde::{Deserialize, Serialize};
 
 use crate::autoeq::AutoEqFilter;
-use crate::decoder::{decode_file_stereo_resampled, StereoResampler, StreamingDecoder};
+use crate::decoder::{
+    decode_file_stereo_resampled, decode_http_stereo_resampled, StereoResampler, StreamingDecoder,
+};
+use crate::dsp::perceptual_volume_gain;
 use crate::loudness::{LoudnessConfig, LoudnessProcessor};
 use crate::mixer::{
     build_track_mix_profile_from_pcm, AutomixConfig, AutomixEngine, AutomixTelemetry,
     TrackMixProfile,
 };
 use crate::output::{list_output_devices, AudioOutput, OutputDeviceInfo, SpscRingBuffer};
-use crate::sabr::{SabrHttpMediaSource, SabrStreamOptions, SabrTelemetry};
+use crate::sabr::{HttpRangeMediaSource, SabrHttpMediaSource, SabrStreamOptions, SabrTelemetry};
 use crate::vocal_live::VocalLiveProcessor;
 
 const EQ_BAND_FREQS: [f64; 10] = [
@@ -261,7 +264,6 @@ struct SharedDspState {
     loudness: LoudnessProcessor,
     automix: AutomixEngine,
     volume: f32,
-    smoothed_volume: f32,
     exclusive_requested: bool,
     preferred_device: Option<String>,
     spectrum: [f32; SPECTRUM_BINS],
@@ -276,7 +278,6 @@ impl Default for SharedDspState {
             loudness: LoudnessProcessor::new(48_000, 2),
             automix: AutomixEngine::new(48_000),
             volume: 1.0,
-            smoothed_volume: 1.0,
             exclusive_requested: false,
             preferred_device: None,
             spectrum: [0.0; SPECTRUM_BINS],
@@ -287,6 +288,8 @@ impl Default for SharedDspState {
 
 pub struct NativeAudioEngine {
     output: Arc<Mutex<AudioOutput>>,
+    output_gain_bits: Arc<AtomicU32>,
+    load_generation: Arc<AtomicU64>,
     slot: Arc<Mutex<PlaybackSlot>>,
     dsp: Arc<Mutex<SharedDspState>>,
     snapshot: Arc<RwLock<EngineSnapshot>>,
@@ -302,8 +305,13 @@ impl Default for NativeAudioEngine {
 
 impl NativeAudioEngine {
     pub fn new() -> Self {
-        let ring = Arc::new(SpscRingBuffer::new(48_000 * 4));
-        let output = Arc::new(Mutex::new(AudioOutput::new(ring)));
+        let ring = Arc::new(SpscRingBuffer::new(48_000));
+        let output_gain_bits = Arc::new(AtomicU32::new(perceptual_volume_gain(1.0).to_bits()));
+        let output = Arc::new(Mutex::new(AudioOutput::with_output_gain(
+            ring,
+            output_gain_bits.clone(),
+        )));
+        let load_generation = Arc::new(AtomicU64::new(0));
         let slot = Arc::new(Mutex::new(PlaybackSlot {
             decoder: None,
             resampler: StereoResampler::new(48_000, 48_000),
@@ -343,6 +351,8 @@ impl NativeAudioEngine {
 
         Self {
             output,
+            output_gain_bits,
+            load_generation,
             slot,
             dsp,
             snapshot,
@@ -362,6 +372,7 @@ impl NativeAudioEngine {
         title: Option<&str>,
         autoplay: bool,
     ) -> Result<EngineSnapshot, String> {
+        let gen_id = self.load_generation.fetch_add(1, Ordering::AcqRel) + 1;
         let path_ref = path.as_ref();
         let decoder = StreamingDecoder::open_file(path_ref)?;
         let info = decoder.info().clone();
@@ -388,6 +399,7 @@ impl NativeAudioEngine {
             duration_ms,
             None,
             autoplay,
+            Some(gen_id),
         )
     }
 
@@ -399,11 +411,16 @@ impl NativeAudioEngine {
         title: Option<&str>,
         autoplay: bool,
     ) -> Result<EngineSnapshot, String> {
+        let gen_id = self.load_generation.fetch_add(1, Ordering::AcqRel) + 1;
         let source = SabrHttpMediaSource::connect(video_id, sabr_opts)?;
-        let ext = source.ext_hint();
         let telemetry = source.telemetry_handle();
         let sabr_dur_ms = source.duration_ms();
-        let decoder = StreamingDecoder::open_source(Box::new(source), Some(ext))?;
+        let decoder = StreamingDecoder::open_http_source(
+            source,
+            None,
+            None,
+            Some(sabr_dur_ms),
+        )?;
         let info = decoder.info().clone();
         let duration_ms = info.duration_ms.max(sabr_dur_ms);
 
@@ -416,6 +433,50 @@ impl NativeAudioEngine {
             duration_ms,
             Some(telemetry),
             autoplay,
+            Some(gen_id),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn load_http_stream(
+        &self,
+        track_id: &str,
+        url: &str,
+        headers: Vec<(String, String)>,
+        mime_hint: Option<&str>,
+        duration_ms: Option<u64>,
+        title: Option<&str>,
+        autoplay: bool,
+    ) -> Result<EngineSnapshot, String> {
+        let gen_id = self.load_generation.fetch_add(1, Ordering::AcqRel) + 1;
+        let dur_fallback = duration_ms.unwrap_or(0);
+        let source = HttpRangeMediaSource::from_http(
+            url,
+            headers,
+            mime_hint.map(|s| s.to_string()),
+            dur_fallback,
+            None,
+        );
+        let telemetry = source.telemetry_handle();
+        let decoder = StreamingDecoder::open_http_source(
+            source,
+            mime_hint,
+            Some(url),
+            duration_ms,
+        )?;
+        let info = decoder.info().clone();
+        let resolved_dur = info.duration_ms.max(dur_fallback);
+
+        self.activate_decoder(
+            track_id,
+            title.map(|s| s.to_string()),
+            decoder,
+            info.sample_rate,
+            info.codec,
+            resolved_dur,
+            Some(telemetry),
+            autoplay,
+            Some(gen_id),
         )
     }
 
@@ -430,9 +491,20 @@ impl NativeAudioEngine {
         duration_ms: u64,
         sabr_telemetry: Option<Arc<RwLock<SabrTelemetry>>>,
         autoplay: bool,
+        gen_id: Option<u64>,
     ) -> Result<EngineSnapshot, String> {
+        if let Some(g) = gen_id {
+            if self.load_generation.load(Ordering::Acquire) != g {
+                return Ok(self.get_state());
+            }
+        }
         let (excl, dev_name, out_rate) = {
             let mut out = self.output.lock();
+            if let Some(g) = gen_id {
+                if self.load_generation.load(Ordering::Acquire) != g {
+                    return Ok(self.get_state());
+                }
+            }
             out.ring().set_paused_or_stopped(true);
             out.ring().clear();
             out.reset_consumed_frames();
@@ -529,6 +601,55 @@ impl NativeAudioEngine {
         Ok(profile)
     }
 
+    /// Gapless next-track pre-decoder for online HTTP/SABR proxy streams.
+    pub fn preload_next_http(
+        &self,
+        track_id: &str,
+        url: &str,
+        headers: Vec<(String, String)>,
+        mime_hint: Option<&str>,
+        duration_ms: Option<u64>,
+        title: Option<&str>,
+    ) -> Result<TrackMixProfile, String> {
+        let out_rate = self.snapshot.read().sample_rate.max(44_100);
+        let dur_fallback = duration_ms.unwrap_or(0);
+        let source = HttpRangeMediaSource::from_http(
+            url,
+            headers,
+            mime_hint.map(|s| s.to_string()),
+            dur_fallback,
+            None,
+        );
+        let decoded = decode_http_stereo_resampled(
+            source,
+            mime_hint,
+            Some(url),
+            duration_ms,
+            out_rate,
+        )?;
+        let resolved_title = title
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| track_id.to_string());
+        let profile = build_track_mix_profile_from_pcm(
+            track_id,
+            &resolved_title,
+            &decoded.samples,
+            out_rate,
+            None,
+        );
+        let preloaded = PreloadedTrack {
+            track_id: track_id.to_string(),
+            title: resolved_title,
+            codec: decoded.codec,
+            duration_ms: decoded.duration_ms.max(dur_fallback),
+            sample_rate: out_rate,
+            samples_stereo: decoded.samples,
+            mix_profile: profile.clone(),
+        };
+        self.slot.lock().preloaded_next = Some(preloaded);
+        Ok(profile)
+    }
+
     pub fn play(&self) {
         self.output.lock().ring().set_paused_or_stopped(false);
         let mut snap = self.snapshot.write();
@@ -546,6 +667,7 @@ impl NativeAudioEngine {
     }
 
     pub fn stop(&self) {
+        self.load_generation.fetch_add(1, Ordering::AcqRel);
         {
             let mut out = self.output.lock();
             out.stop();
@@ -576,37 +698,48 @@ impl NativeAudioEngine {
     pub fn seek_ms(&self, target_ms: u64) -> Result<u64, String> {
         self.dsp.lock().automix.abort();
         let was_playing = self.snapshot.read().state == PlaybackStatus::Playing;
-        let landed_ms = {
+        {
             let out = self.output.lock();
             out.ring().set_paused_or_stopped(true);
             out.ring().clear();
             out.reset_consumed_frames();
+        }
+
+        // Release `output` lock before potentially blocking network HTTP range seeks!
+        let seek_res = {
             let mut slot = self.slot.lock();
-            let actual = if let Some(ref mut dec) = slot.decoder {
-                dec.seek_ms(target_ms)?
+            let res = if let Some(ref mut dec) = slot.decoder {
+                dec.seek_ms(target_ms)
             } else if let Some((ref pre, ref mut cursor)) = slot.preloaded_pcm_cursor {
                 let target_frame =
                     ((target_ms * pre.sample_rate.max(1) as u64) / 1000) as usize;
                 *cursor = target_frame.min(pre.samples_stereo.len() / 2);
-                target_ms
+                Ok(target_ms)
             } else {
-                target_ms
+                Ok(target_ms)
             };
-            slot.seek_base_ms = actual;
-            slot.decoded_frames_since_seek = 0;
-            slot.resampler.reset();
-            if was_playing {
-                out.ring().set_paused_or_stopped(false);
+            if let Ok(actual) = res {
+                slot.seek_base_ms = actual;
+                slot.decoded_frames_since_seek = 0;
+                slot.resampler.reset();
             }
-            actual
+            res
         };
 
+        if was_playing {
+            self.output.lock().ring().set_paused_or_stopped(false);
+        }
+
+        let landed_ms = seek_res?;
         self.snapshot.write().position_ms = landed_ms;
         Ok(landed_ms)
     }
 
     pub fn set_volume(&self, volume: f32) {
         let v = volume.clamp(0.0, 1.5);
+        let linear_gain = perceptual_volume_gain(v);
+        self.output_gain_bits
+            .store(linear_gain.to_bits(), Ordering::Release);
         self.dsp.lock().volume = v;
         self.snapshot.write().volume = v;
     }
@@ -1003,14 +1136,6 @@ fn feeder_loop(
                     }
                 }
             }
-
-            let target_vol = d.volume;
-            let mut cur_vol = d.smoothed_volume;
-            for s in resampled.iter_mut() {
-                cur_vol += (target_vol - cur_vol) * 0.002;
-                *s *= cur_vol;
-            }
-            d.smoothed_volume = cur_vol;
 
             d.loudness.process_stereo_interleaved(&mut resampled);
 

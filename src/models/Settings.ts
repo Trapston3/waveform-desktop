@@ -12,6 +12,32 @@ export interface DeviceAutoEqProfileBinding {
 }
 
 export type AudioEngineBackend = 'native_rust' | 'web_audio';
+export type SurfaceMode = 'glass' | 'analogue';
+export type PalettePresetId =
+  | 'default'
+  | 'catppuccin'
+  | 'nord'
+  | 'gruvbox'
+  | 'rose-pine'
+  | 'tokyo-night'
+  | 'dracula';
+export type SeekbarStyleId =
+  | 'classic_waveform'
+  | 'halftone_spectrum_ticks'
+  | 'benday_dot_matrix'
+  | 'live_oscilloscope'
+  | 'studio_vernier'
+  | 'minimal_glass_pill';
+export type SidebarMode = 'expanded' | 'collapsed' | 'hidden';
+export type LyricsDisplayTier = 'none' | 'plain' | 'synced';
+
+export const LYRICS_DISPLAY_TIERS = ['none', 'plain', 'synced'] as const;
+
+export function cycleLyricsDisplayTier(current: LyricsDisplayTier): LyricsDisplayTier {
+  if (current === 'none') return 'plain';
+  if (current === 'plain') return 'synced';
+  return 'none';
+}
 
 export interface AudioEngineSettings {
   backend: AudioEngineBackend;
@@ -83,6 +109,11 @@ export interface AppSettings {
   'appearance.compactSidebar': boolean;
   'appearance.nowPlayingLayout': NowPlayingLayoutMode;
   'appearance.hideAlbumCover': boolean;
+  'appearance.surfaceMode': SurfaceMode;
+  'appearance.palettePreset': PalettePresetId;
+  'appearance.ditherCoverArt': boolean;
+  'appearance.seekbarStyle': SeekbarStyleId;
+  'appearance.sidebarMode': SidebarMode;
   nowPlayingLayout: NowPlayingLayoutMode;
   hideAlbumCover: boolean;
 
@@ -125,6 +156,7 @@ export interface AppSettings {
 
   // Lyrics Engine (9 items)
   'lyrics.enabled': boolean;
+  'lyrics.displayTier': LyricsDisplayTier;
   'lyrics.syllableSyncGlow': boolean;
   'lyrics.romanizationEnabled': boolean;
   'lyrics.translationEnabled': boolean;
@@ -214,6 +246,11 @@ export const defaultAppSettings: AppSettings = {
   'appearance.compactSidebar': false,
   'appearance.nowPlayingLayout': 'split',
   'appearance.hideAlbumCover': false,
+  'appearance.surfaceMode': 'glass',
+  'appearance.palettePreset': 'default',
+  'appearance.ditherCoverArt': false,
+  'appearance.seekbarStyle': 'classic_waveform',
+  'appearance.sidebarMode': 'expanded',
   nowPlayingLayout: 'split',
   hideAlbumCover: false,
 
@@ -256,6 +293,7 @@ export const defaultAppSettings: AppSettings = {
 
   // Lyrics Engine (9 items)
   'lyrics.enabled': true,
+  'lyrics.displayTier': 'synced',
   'lyrics.syllableSyncGlow': true,
   'lyrics.romanizationEnabled': false,
   'lyrics.translationEnabled': false,
@@ -362,6 +400,47 @@ function normalizeMlAutomixStyle(value: unknown): MlAutomixStyle {
   return 'auto';
 }
 
+function normalizeSurfaceMode(value: unknown): SurfaceMode {
+  return value === 'analogue' ? 'analogue' : 'glass';
+}
+
+function normalizePalettePreset(value: unknown): PalettePresetId {
+  switch (value) {
+    case 'catppuccin':
+    case 'nord':
+    case 'gruvbox':
+    case 'rose-pine':
+    case 'tokyo-night':
+    case 'dracula':
+      return value;
+    default:
+      return 'default';
+  }
+}
+
+function normalizeSeekbarStyle(value: unknown): SeekbarStyleId {
+  switch (value) {
+    case 'halftone_spectrum_ticks':
+    case 'benday_dot_matrix':
+    case 'live_oscilloscope':
+    case 'studio_vernier':
+    case 'minimal_glass_pill':
+      return value;
+    default:
+      return 'classic_waveform';
+  }
+}
+
+function normalizeSidebarMode(value: unknown): SidebarMode {
+  if (value === 'collapsed' || value === 'hidden') return value;
+  return 'expanded';
+}
+
+function normalizeLyricsDisplayTier(value: unknown): LyricsDisplayTier {
+  if (value === 'none' || value === 'plain' || value === 'synced') return value;
+  return 'synced';
+}
+
 /**
  * Validates and merges user settings delta into current settings.
  * Enforces strict type consistency with defaultAppSettings.
@@ -431,6 +510,55 @@ export function mergeSettings(current: AppSettings, delta: Partial<AppSettings>)
     updated['dsp.deviceAutoEqProfiles'] = { ...(updated.deviceAutoEqProfiles || {}) };
   } else if ('dsp.deviceAutoEqProfiles' in delta && !('deviceAutoEqProfiles' in delta)) {
     updated.deviceAutoEqProfiles = { ...(updated['dsp.deviceAutoEqProfiles'] || {}) };
+  }
+
+  // Normalize & sync Halftone surface mode, palette preset, dither, seekbar, sidebar, and lyrics tier
+  updated['appearance.surfaceMode'] = normalizeSurfaceMode(updated['appearance.surfaceMode']);
+  updated['appearance.palettePreset'] = normalizePalettePreset(updated['appearance.palettePreset']);
+  updated['appearance.ditherCoverArt'] = Boolean(updated['appearance.ditherCoverArt']);
+
+  if ('appearance.seekbarStyle' in delta) {
+    updated['appearance.seekbarStyle'] = normalizeSeekbarStyle(updated['appearance.seekbarStyle']);
+    if (!('appearance.waveformStyle' in delta)) {
+      updated['appearance.waveformStyle'] =
+        updated['appearance.seekbarStyle'] === 'minimal_glass_pill' ? 'thinSlider' : 'bars68';
+    }
+  } else if ('appearance.waveformStyle' in delta) {
+    updated['appearance.seekbarStyle'] =
+      updated['appearance.waveformStyle'] === 'thinSlider'
+        ? 'minimal_glass_pill'
+        : 'classic_waveform';
+  } else {
+    updated['appearance.seekbarStyle'] = normalizeSeekbarStyle(updated['appearance.seekbarStyle']);
+  }
+
+  if ('appearance.sidebarMode' in delta) {
+    updated['appearance.sidebarMode'] = normalizeSidebarMode(updated['appearance.sidebarMode']);
+    if (!('appearance.compactSidebar' in delta)) {
+      updated['appearance.compactSidebar'] = updated['appearance.sidebarMode'] === 'collapsed';
+    }
+  } else if ('appearance.compactSidebar' in delta) {
+    updated['appearance.sidebarMode'] = updated['appearance.compactSidebar'] ? 'collapsed' : 'expanded';
+  } else {
+    updated['appearance.sidebarMode'] = normalizeSidebarMode(updated['appearance.sidebarMode']);
+  }
+
+  if ('lyrics.displayTier' in delta) {
+    updated['lyrics.displayTier'] = normalizeLyricsDisplayTier(updated['lyrics.displayTier']);
+    if (!('lyrics.enabled' in delta)) {
+      updated['lyrics.enabled'] = updated['lyrics.displayTier'] !== 'none';
+    }
+  } else if ('lyrics.enabled' in delta) {
+    if (!updated['lyrics.enabled']) {
+      updated['lyrics.displayTier'] = 'none';
+    } else if (updated['lyrics.displayTier'] === 'none') {
+      updated['lyrics.displayTier'] = 'synced';
+    }
+  } else {
+    updated['lyrics.displayTier'] = normalizeLyricsDisplayTier(updated['lyrics.displayTier']);
+    if (!updated['lyrics.enabled']) {
+      updated['lyrics.displayTier'] = 'none';
+    }
   }
 
   // Bidirectional sync for audioEngine <-> audioEngine.*

@@ -41,6 +41,8 @@ import { LyricStageControl } from '../../lyricVisualizer/ui/LyricStageControl';
 import { normalizeNowPlayingLayout } from '../../lyricVisualizer/core/models';
 import { useLyricVisualizerStore } from '../../lyricVisualizer/state/lyricVisualizerStore';
 import { useSettingsStore } from '../../state/settingsStore';
+import { LYRICS_DISPLAY_TIERS, type LyricsDisplayTier } from '../../models/Settings';
+import { useDitheredArtwork } from '../../utils/halftoneDither';
 import { useNavigationStore } from '../../state/navigationStore';
 import { resolveArtistTarget } from '../../utils/artistCredits';
 import { usePlayerStore } from '../../state/playerStore';
@@ -189,6 +191,11 @@ export const NowPlayingScreen: React.FC<NowPlayingScreenProps> = memo(({ isOpen,
   } = useQueueStore();
   const { toggleFavorite, isFavorite } = useLibraryStore();
   const artworkPalette = useThemeStore((s) => s.artworkPalette);
+  const surfaceMode = useThemeStore((s) => s.surfaceMode);
+  const ditherCoverArt = useSettingsStore((s) => Boolean(s.settings['appearance.ditherCoverArt']));
+  const lyricsDisplayTier = useSettingsStore(
+    (s) => (s.settings['lyrics.displayTier'] as LyricsDisplayTier | undefined) || 'synced'
+  );
 
   const revealChrome = useCallback(() => {
     setIsChromeVisible(true);
@@ -252,7 +259,9 @@ export const NowPlayingScreen: React.FC<NowPlayingScreenProps> = memo(({ isOpen,
         lyricsData.isSynced === false)
   );
   // Temporarily fall back to Classic scrollable view for plain unsynced tracks while preserving Visualizer preference
-  const effectiveIsVisualizerMode = isVisualizerMode && !isPlainUnsyncedLyrics;
+  const isLyricsTierHidden = lyricsDisplayTier === 'none';
+  const effectiveIsVisualizerMode =
+    !isLyricsTierHidden && isVisualizerMode && !isPlainUnsyncedLyrics;
   const isFullBleedStage = effectiveIsVisualizerMode && isLyricsFocus && activeSidecar !== 'queue';
   const splitContentInsetLeft =
     isArtworkHidden || isArtworkFocus || isFullBleedStage || stageWidth < 768 || activeSidecar === 'queue'
@@ -434,7 +443,7 @@ export const NowPlayingScreen: React.FC<NowPlayingScreenProps> = memo(({ isOpen,
     !effectiveIsVisualizerMode &&
     activeSidecar === 'lyrics' &&
     !isArtworkHidden &&
-    !effectiveHasLyrics;
+    (!effectiveHasLyrics || isLyricsTierHidden);
 
   // 3D Perspective Tilt and Specular Cursor Sheen for Floating Artwork Lockup
   const tilt = useTiltTransform({
@@ -459,6 +468,7 @@ export const NowPlayingScreen: React.FC<NowPlayingScreenProps> = memo(({ isOpen,
 
   const artworkUrl =
     currentTrack?.thumbnailUrl || (currentTrack as any)?.artworkUrl || '';
+  const displayArtworkUrl = useDitheredArtwork(artworkUrl, ditherCoverArt);
 
   // Reset broken-image fallback state whenever artwork URL changes
   useEffect(() => {
@@ -799,7 +809,11 @@ export const NowPlayingScreen: React.FC<NowPlayingScreenProps> = memo(({ isOpen,
       onContextMenu={handleOpenVizContextMenu}
       className={`fixed isolate left-0 right-0 ${
         isFullscreen ? 'inset-0 z-[70]' : 'top-10 md:top-12 inset-x-0 bottom-0 z-50'
-      } flex flex-col bg-black overflow-hidden select-none animate-in fade-in duration-300`}
+      } flex flex-col ${
+        surfaceMode === 'analogue'
+          ? 'now-playing-analogue-root analogue-press-surface bg-[var(--color-bg)] text-[var(--color-text-primary)]'
+          : 'bg-black'
+      } overflow-hidden select-none animate-in fade-in duration-300`}
     >
       {isLrcDragOver && (
         <div className="fixed inset-0 z-[85] pointer-events-none bg-black/60 backdrop-blur-sm border-2 border-dashed border-cyan-400/80 flex items-center justify-center">
@@ -816,35 +830,43 @@ export const NowPlayingScreen: React.FC<NowPlayingScreenProps> = memo(({ isOpen,
       {/* Unified Full-Bleed Backdrop Layer */}
       <div className="absolute inset-0 z-0">
         {!effectiveIsVisualizerMode ? (
-          <>
-            {/* GPU Fluid Mesh Background Canvas (640x360 hardware-accelerated OkLab shader with blur-[64px]) */}
-            <AppleMusicFluidMeshCanvas
-              colors={meshColors}
-              isPlaying={isPlaying}
-              width={640}
-              height={360}
-              className="absolute inset-0 w-full h-full object-cover filter blur-[64px] scale-110 pointer-events-none opacity-90 z-0"
-            />
-
-            {/* Layer 1: Radial Vignette Scrim (35% to 55% dark edge vignette) */}
+          surfaceMode === 'analogue' ? (
             <div
-              style={{
-                background: 'radial-gradient(ellipse 90% 85% at 50% 50%, transparent 35%, rgba(0, 0, 0, 0.55) 100%)',
-              }}
-              className="absolute inset-0 pointer-events-none z-[1]"
+              data-testid="now-playing-analogue-backdrop"
+              className="analogue-press-ground absolute inset-0 pointer-events-none z-0"
             />
+          ) : (
+            <>
+              {/* GPU Fluid Mesh Background Canvas (640x360 hardware-accelerated OkLab shader with blur-[64px]) */}
+              <AppleMusicFluidMeshCanvas
+                colors={meshColors}
+                isPlaying={isPlaying}
+                width={640}
+                height={360}
+                className="absolute inset-0 w-full h-full object-cover filter blur-[64px] scale-110 pointer-events-none opacity-90 z-0"
+              />
 
-            {/* Layer 2: Directional Horizontal Scrim (maximizes lyrics readability on right while keeping artwork vibrant) */}
-            <div
-              style={{
-                background: 'linear-gradient(to right, rgba(0, 0, 0, 0.15) 0%, rgba(0, 0, 0, 0.30) 45%, rgba(0, 0, 0, 0.65) 100%)',
-              }}
-              className="absolute inset-0 pointer-events-none z-[2]"
-            />
-          </>
+              {/* Layer 1: Radial Vignette Scrim (35% to 55% dark edge vignette) */}
+              <div
+                style={{
+                  background: 'radial-gradient(ellipse 90% 85% at 50% 50%, transparent 35%, rgba(0, 0, 0, 0.55) 100%)',
+                }}
+                className="absolute inset-0 pointer-events-none z-[1]"
+              />
+
+              {/* Layer 2: Directional Horizontal Scrim (maximizes lyrics readability on right while keeping artwork vibrant) */}
+              <div
+                style={{
+                  background: 'linear-gradient(to right, rgba(0, 0, 0, 0.15) 0%, rgba(0, 0, 0, 0.30) 45%, rgba(0, 0, 0, 0.65) 100%)',
+                }}
+                className="absolute inset-0 pointer-events-none z-[2]"
+              />
+            </>
+          )
         ) : (
           <div
             data-testid={isFullBleedStage ? 'full-bleed-visualizer-stage' : 'backdrop-visualizer-stage'}
+            data-preserve-white="true"
             className="absolute inset-0 w-full h-full z-0"
           >
             <LyricStageControl
@@ -973,16 +995,19 @@ export const NowPlayingScreen: React.FC<NowPlayingScreenProps> = memo(({ isOpen,
               onMouseMove={tilt.handleMouseMove}
               onMouseLeave={tilt.handleMouseLeave}
               style={{
-                transform: tilt.transform,
-                transformStyle: 'preserve-3d',
-                boxShadow: `0 28px 72px rgba(0,0,0,0.65), 0 12px 32px ${artworkPalette?.edgeWash || 'rgba(250,45,72,0.35)'}, inset 0 0 0 0.5px rgba(255,255,255,0.22)`,
+                transform: surfaceMode === 'analogue' ? undefined : tilt.transform,
+                transformStyle: surfaceMode === 'analogue' ? undefined : 'preserve-3d',
+                boxShadow:
+                  surfaceMode === 'analogue'
+                    ? '0 0 0 1px var(--color-outline)'
+                    : `0 28px 72px rgba(0,0,0,0.65), 0 12px 32px ${artworkPalette?.edgeWash || 'rgba(250,45,72,0.35)'}, inset 0 0 0 0.5px rgba(255,255,255,0.22)`,
                 transition: 'transform 180ms cubic-bezier(0.2, 0.9, 0.3, 1), box-shadow 300ms ease',
               }}
               className="artwork-lockup relative w-[min(320px,36vh)] h-[min(320px,36vh)] md:w-[min(352px,40vh)] md:h-[min(352px,40vh)] rounded-2xl overflow-hidden bg-neutral-900 cursor-pointer"
             >
-              {isValidImageUrl(artworkUrl) && !artBroken ? (
+              {isValidImageUrl(displayArtworkUrl) && !artBroken ? (
                 <img
-                  src={artworkUrl}
+                  src={displayArtworkUrl}
                   alt={currentTrack.title}
                   onError={() => setArtBroken(true)}
                   className="w-full h-full object-cover pointer-events-none select-none"
@@ -993,12 +1018,14 @@ export const NowPlayingScreen: React.FC<NowPlayingScreenProps> = memo(({ isOpen,
                 </div>
               )}
               {/* Dynamic Specular Sheen Reflection Layer */}
-              <div
-                style={{
-                  background: tilt.sheenGradient,
-                }}
-                className="absolute inset-0 pointer-events-none transition-opacity duration-200"
-              />
+              {surfaceMode !== 'analogue' && (
+                <div
+                  style={{
+                    background: tilt.sheenGradient,
+                  }}
+                  className="absolute inset-0 pointer-events-none transition-opacity duration-200"
+                />
+              )}
             </div>
 
             {/* Track Metadata & Favorite */}
@@ -1201,6 +1228,31 @@ export const NowPlayingScreen: React.FC<NowPlayingScreenProps> = memo(({ isOpen,
               >
                 {isVisualizerMode ? <Sparkles size={15} /> : <AlignLeft size={15} />}
               </button>
+
+              <div
+                role="group"
+                aria-label="Lyrics display tier"
+                data-testid="now-playing-lyrics-tier-toggle"
+                className="inline-flex items-center rounded-lg bg-white/[0.06] border border-white/10 p-0.5 text-[10px] shrink-0"
+              >
+                {LYRICS_DISPLAY_TIERS.map((tier) => {
+                  const selected = lyricsDisplayTier === tier;
+                  return (
+                    <button
+                      key={tier}
+                      type="button"
+                      onClick={() => void updateSettings({ 'lyrics.displayTier': tier })}
+                      className={`px-1.5 py-0.5 rounded-md font-semibold capitalize transition-colors cursor-pointer ${
+                        selected
+                          ? 'bg-[var(--color-accent)] text-[var(--color-accent-contrast,white)]'
+                          : 'text-white/65 hover:text-white'
+                      }`}
+                    >
+                      {tier}
+                    </button>
+                  );
+                })}
+              </div>
 
               {/* Unified Studio Tools (Karaoke, Practice A-B Loop, Auto-Mix, Autoplay Radio, Equalizer) */}
               <div ref={studioToolsRef} className="relative shrink-0">
@@ -1633,13 +1685,14 @@ export const NowPlayingScreen: React.FC<NowPlayingScreenProps> = memo(({ isOpen,
                 <div className="now-playing-lyrics borderless-floating-lyrics relative flex-1 h-full flex flex-col justify-center overflow-hidden"
                   onContextMenu={handleOpenVizContextMenu}
                 >
-                  {!effectiveIsVisualizerMode && (
+                  {!effectiveIsVisualizerMode && !isLyricsTierHidden && (
                     <SyllableLyricsEngine
                       lyricsData={lyricsData}
                       onSeek={seek}
                       fontSize={isArtworkHidden ? 38 : 32}
                       alignment={isArtworkHidden ? vizTextAlign : settingsLyricsAlignment}
                       isLoading={isLoading}
+                      forcePlainMode={lyricsDisplayTier === 'plain'}
                       bottomOffsetClass={isArtworkHidden ? 'bottom-24' : 'bottom-6'}
                       className="h-full"
                     />
@@ -1752,9 +1805,9 @@ export const NowPlayingScreen: React.FC<NowPlayingScreenProps> = memo(({ isOpen,
             <div className="flex items-center gap-2.5 min-w-0 w-44 lg:w-56 shrink-0">
               {!hideAlbumCover && (
                 <div className="w-9 h-9 rounded-lg overflow-hidden bg-neutral-900 shrink-0 flex items-center justify-center border border-white/10">
-                  {isValidImageUrl(artworkUrl) && !artBroken ? (
+                  {isValidImageUrl(displayArtworkUrl) && !artBroken ? (
                     <img
-                      src={artworkUrl}
+                      src={displayArtworkUrl}
                       alt={currentTrack.title}
                       onError={() => setArtBroken(true)}
                       className="w-full h-full object-cover"

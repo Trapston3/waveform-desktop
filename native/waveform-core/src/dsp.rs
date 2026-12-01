@@ -3,7 +3,88 @@ use once_cell::sync::Lazy;
 use realfft::{RealFftPlanner, RealToComplex};
 use std::collections::HashMap;
 use std::f64::consts::PI;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
+
+/// Convert normalized UI slider `[0.0, 1.5]` into perceptual linear amplitude gain.
+/// Guarantees exact silence at `<= 0.0`, unity gain at `1.0`, and a smooth `v^2.5` taper (`~-15 dB` at 50%).
+#[inline]
+pub fn perceptual_volume_gain(slider: f32) -> f32 {
+    if !slider.is_finite() || slider <= 0.0 {
+        return 0.0;
+    }
+    if (slider - 1.0).abs() < 1e-6 {
+        return 1.0;
+    }
+    let clamped = slider.min(1.5);
+    if clamped <= 1.0 {
+        clamped.powf(2.5)
+    } else {
+        clamped
+    }
+}
+
+/// Click-free exponential gain ramp (~20ms time constant) applied in real-time output callbacks.
+#[derive(Clone, Copy, Debug)]
+pub struct OutputGainSmoother {
+    current: f32,
+    coeff: f32,
+}
+
+impl OutputGainSmoother {
+    pub fn new(sample_rate: u32, initial_gain: f32) -> Self {
+        let sr = sample_rate.max(8_000) as f32;
+        let coeff = (-1.0_f32 / (0.020 * sr)).exp();
+        let safe_init = if initial_gain.is_finite() {
+            initial_gain.clamp(0.0, 1.5)
+        } else {
+            0.0
+        };
+        Self {
+            current: safe_init,
+            coeff,
+        }
+    }
+
+    #[inline]
+    pub fn current(&self) -> f32 {
+        self.current
+    }
+
+    #[inline]
+    pub fn next_gain(&mut self, target: f32) -> f32 {
+        let clamped_target = if target.is_finite() {
+            target.clamp(0.0, 1.5)
+        } else {
+            0.0
+        };
+        self.current = clamped_target + self.coeff * (self.current - clamped_target);
+        if (clamped_target - self.current).abs() < 1e-6 {
+            self.current = clamped_target;
+        }
+        self.current
+    }
+}
+
+/// Apply lock-free `AtomicU32` master volume target gain smoothly across interleaved stereo `f32` frames.
+#[inline]
+pub fn apply_output_gain_stereo_f32(
+    samples: &mut [f32],
+    target_gain_bits: &AtomicU32,
+    smoother: &mut OutputGainSmoother,
+) {
+    let target = f32::from_bits(target_gain_bits.load(Ordering::Relaxed));
+    let clamped = if target.is_finite() {
+        target.clamp(0.0, 1.5)
+    } else {
+        0.0
+    };
+    for frame in samples.chunks_exact_mut(2) {
+        let g = smoother.next_gain(clamped);
+        frame[0] *= g;
+        frame[1] *= g;
+    }
+}
 
 const EQ_FREQUENCIES_HZ: [f64; 10] = [
     60.0, 170.0, 310.0, 600.0, 1000.0, 3000.0, 6000.0, 10000.0, 12000.0, 14000.0,
@@ -661,5 +742,36 @@ mod tests {
         assert!(res.bass > res.treble);
         assert!(res.is_beat);
         assert!((65.0..=185.0).contains(&res.estimated_bpm));
+    }
+
+    #[test]
+    fn test_perceptual_volume_curve_and_smooth_ramp() {
+        assert_eq!(perceptual_volume_gain(0.0), 0.0);
+        assert_eq!(perceptual_volume_gain(-0.2), 0.0);
+        assert_eq!(perceptual_volume_gain(1.0), 1.0);
+
+        let g25 = perceptual_volume_gain(0.25);
+        let g50 = perceptual_volume_gain(0.50);
+        let g75 = perceptual_volume_gain(0.75);
+        assert!(g25 > 0.0 && g25 < g50 && g50 < g75 && g75 < 1.0);
+        assert!(g50 < 0.25, "50% perceptual volume should attenuate cleanly below linear 0.5, got {g50}");
+
+        // Verify lock-free AtomicU32 gain update modulates samples immediately with smooth ramp continuity.
+        let target_bits = AtomicU32::new(perceptual_volume_gain(1.0).to_bits());
+        let mut smoother = OutputGainSmoother::new(48_000, 1.0);
+        target_bits.store(perceptual_volume_gain(0.0).to_bits(), Ordering::Release);
+
+        // Render 48ms (2304 frames) of unit DC stereo signal
+        let mut pcm = vec![1.0_f32; 2304 * 2];
+        apply_output_gain_stereo_f32(&mut pcm, &target_bits, &mut smoother);
+
+        // Immediate attenuation begins on frame 0 without waiting for any upstream buffer
+        assert!(pcm[0] < 1.0 && pcm[0] > 0.99);
+        // After ~48ms (>2 tau), gain converges near zero without zip/step discontinuity
+        assert!(pcm[pcm.len() - 2] < 0.12);
+        for w in pcm.chunks_exact(2).collect::<Vec<_>>().windows(2) {
+            let step = (w[1][0] - w[0][0]).abs();
+            assert!(step < 0.002, "Unexpected step discontinuity in gain ramp: {step}");
+        }
     }
 }

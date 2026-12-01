@@ -176,6 +176,26 @@ export function clampDiscord(
   return trimmed;
 }
 
+export function sanitizeDiscordLargeText(
+  rawText: string | undefined | null,
+  details: string,
+  state: string
+): string | undefined {
+  const trimmed = typeof rawText === 'string' ? rawText.trim() : '';
+  if (!trimmed) return undefined;
+
+  const normalized = trimmed.toLowerCase();
+  if (
+    [details, state, 'WaveForm', 'WaveForm Desktop'].some(
+      (value) => normalized === value.toLowerCase()
+    )
+  ) {
+    return undefined;
+  }
+
+  return clampDiscord(trimmed, 2, 128);
+}
+
 function isPrivateOrLoopbackHost(hostname: string): boolean {
   const h = hostname.toLowerCase();
   if (
@@ -334,14 +354,20 @@ export function buildDiscordActivityPayload(
       2,
       128
     );
+    const browsingState = 'WaveForm Desktop';
+    const browsingLargeText = sanitizeDiscordLargeText(
+      'WaveForm Desktop',
+      browsingDetails,
+      browsingState
+    );
     const activity: DiscordActivityPayload = {
       type: 2,
       ...(includeStatusDisplayType ? { status_display_type: 0 as const } : {}),
       details: browsingDetails,
-      state: 'WaveForm Desktop',
+      state: browsingState,
       assets: {
         large_image: 'waveform_logo',
-        large_text: 'WaveForm Desktop',
+        ...(browsingLargeText ? { large_text: browsingLargeText } : {}),
       },
       instance: false,
     };
@@ -377,9 +403,13 @@ export function buildDiscordActivityPayload(
     : 'waveform_logo';
 
   const quality = (input.sourceQuality || 'Hi-Fi').trim() || 'Hi-Fi';
-  const trimmedAlbum = typeof input.albumName === 'string' ? input.albumName.trim() : '';
-  const hasDistinctAlbum =
-    trimmedAlbum.length > 0 && trimmedAlbum.toLowerCase() !== title.toLowerCase();
+  const details = clampDiscord(detailsRaw, 2, 128);
+  const state = clampDiscord(stateRaw, 2, 128);
+  const largeText = isPlayingMode
+    ? typeof input.albumName === 'string' && input.albumName.trim().toLowerCase() === title.toLowerCase()
+      ? undefined
+      : sanitizeDiscordLargeText(input.albumName, details, state)
+    : sanitizeDiscordLargeText(formatDiscordPausedBar(posMs, durMs), details, state);
 
   const statusDisplayType: 0 | 1 | 2 = !isPlayingMode
     ? 0
@@ -388,13 +418,13 @@ export function buildDiscordActivityPayload(
   const assets: DiscordActivityPayload['assets'] = isPlayingMode
     ? {
         large_image: largeImage,
-        ...(hasDistinctAlbum ? { large_text: clampDiscord(trimmedAlbum, 2, 128) } : {}),
+        ...(largeText ? { large_text: largeText } : {}),
         small_image: 'waveform_play',
         small_text: clampDiscord(`${quality} • WaveForm`, 2, 128),
       }
     : {
         large_image: largeImage,
-        large_text: clampDiscord(formatDiscordPausedBar(posMs, durMs), 2, 128),
+        ...(largeText ? { large_text: largeText } : {}),
         small_image: 'waveform_pause',
         small_text: clampDiscord(
           durMs > 0
@@ -408,8 +438,8 @@ export function buildDiscordActivityPayload(
   const activity: DiscordActivityPayload = {
     type: 2,
     ...(includeStatusDisplayType ? { status_display_type: statusDisplayType } : {}),
-    details: clampDiscord(detailsRaw, 2, 128),
-    state: clampDiscord(stateRaw, 2, 128),
+    details,
+    state,
     assets,
     instance: false,
   };

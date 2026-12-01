@@ -191,13 +191,22 @@ export interface PlatformBridge {
   getNativeCoreStatus: () => Promise<any>;
   initNativeOnnxModels: () => Promise<any>;
   nativeAudioIsAvailable: () => Promise<boolean>;
-  nativeAudioLoadLocal: (payload: {
+  nativeAudioLoadLocal?: (payload: {
     trackId: string;
     filePath: string;
     title?: string | null;
     autoplay?: boolean;
   }) => Promise<any>;
-  nativeAudioLoadYoutube: (payload: {
+  nativeAudioLoadHttp?: (payload: {
+    trackId: string;
+    url: string;
+    headers?: Record<string, string> | null;
+    mimeHint?: string | null;
+    durationMs?: number | null;
+    title?: string | null;
+    autoplay?: boolean;
+  }) => Promise<any>;
+  nativeAudioLoadYoutube?: (payload: {
     trackId: string;
     videoId: string;
     cookie?: string | null;
@@ -206,9 +215,17 @@ export interface PlatformBridge {
     title?: string | null;
     autoplay?: boolean;
   }) => Promise<any>;
-  nativeAudioPreloadNextLocal: (payload: {
+  nativeAudioPreloadNextLocal?: (payload: {
     trackId: string;
     filePath: string;
+    title?: string | null;
+  }) => Promise<any>;
+  nativeAudioPreloadNextHttp?: (payload: {
+    trackId: string;
+    url: string;
+    headers?: Record<string, string> | null;
+    mimeHint?: string | null;
+    durationMs?: number | null;
     title?: string | null;
   }) => Promise<any>;
   nativeAudioPlay: () => Promise<boolean>;

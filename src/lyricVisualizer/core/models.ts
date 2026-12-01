@@ -79,12 +79,15 @@ export const VISUAL_STYLE_DEFINITIONS: readonly VisualStyleDefinition[] = [
     id: 'Editorial',
     label: 'Editorial',
     category: 'kinetic',
-    description: 'Swiss modernist grid and literary typewriter manuscript typography.',
+    description: 'Swiss modernist grid, literary typewriter, and Halftone Analogue print-studio typography.',
     usesWebGl: false,
     defaultVariationId: 'swiss-minimal',
     variations: [
       { id: 'swiss-minimal', label: 'Swiss Minimal', description: 'Asymmetric Swiss hairline grid with crisp timecode column' },
       { id: 'typewriter', label: 'Typewriter', description: 'Literary serif spotlight with animated cursor and ink reveal' },
+      { id: 'halftone-analogue', label: 'Halftone Analogue', description: 'Ink & Pulp newsprint sheet with Ben-Day halftone field and crop marks' },
+      { id: 'halftone-ink', label: 'Halftone Ink', description: 'Explicit dark Ink charcoal press sheet with warm paper typography' },
+      { id: 'halftone-pulp', label: 'Halftone Pulp', description: 'Explicit light Pulp archival newsprint with deep charcoal ink' },
     ],
   },
   {
@@ -144,13 +147,15 @@ export const VISUAL_STYLE_DEFINITIONS: readonly VisualStyleDefinition[] = [
     id: 'CRTScanline',
     label: 'CRT Scanline',
     category: 'motion',
-    description: 'Deep phosphor CRT glass monitor with curved barrel vignette, scanlines, and RGB subpixel mask.',
+    description: 'Deep phosphor CRT glass monitor with curved barrel vignette, scanlines, and Halftone Phosphor telemetry.',
     usesWebGl: true,
     defaultVariationId: 'p31-green',
     variations: [
       { id: 'p31-green', label: 'P31 Phosphor Green', description: 'Classic monochrome green terminal phosphor on deep black glass' },
       { id: 'p3-amber', label: 'P3 Amber Monitor', description: 'Warm vintage amber CRT phosphor glow' },
       { id: 'trinitron-rgb', label: 'Trinitron RGB', description: 'Aperture-grille chromatic RGB subpixel separation with album tint' },
+      { id: 'halftone-phosphor-green', label: 'Halftone Phosphor P31', description: 'Minimalist P31 phosphor green (#5EF296) persistence & scanline telemetry' },
+      { id: 'halftone-phosphor-amber', label: 'Halftone Phosphor P3', description: 'Minimalist P3 amber (#FFB347) persistence & scanline telemetry' },
     ],
   },
   {
@@ -543,6 +548,7 @@ export interface StyleTrackMetadata {
   readonly album: string;
   readonly year?: string;
   readonly bpm?: number;
+  readonly codecLabel?: string;
 }
 
 export interface StyleFrameContext {

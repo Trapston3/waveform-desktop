@@ -505,7 +505,7 @@ export interface UpdateStore {
 
 const DEFAULT_UPDATE_STATE: AppUpdateState = {
   status: 'idle',
-  currentVersion: '1.4.0-beta.1',
+  currentVersion: '1.4.0-beta.2',
   latestVersion: null,
   releaseName: null,
   releaseNotes: null,

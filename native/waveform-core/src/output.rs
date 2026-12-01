@@ -5,8 +5,10 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering}
 use std::sync::Arc;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{BufferSize, SampleFormat, Stream, StreamConfig};
+use cpal::{BufferSize, SampleFormat, Stream, StreamConfig, SupportedBufferSize};
 use serde::{Deserialize, Serialize};
+
+use crate::dsp::{apply_output_gain_stereo_f32, perceptual_volume_gain, OutputGainSmoother};
 
 /// Safe, mutex-free, allocation-free single-producer single-consumer stereo float ring buffer.
 pub struct SpscRingBuffer {
@@ -176,6 +178,7 @@ unsafe impl Send for ActiveBackend {}
 pub struct AudioOutput {
     pub snapshot: OutputSnapshot,
     ring: Arc<SpscRingBuffer>,
+    output_gain_bits: Arc<AtomicU32>,
     consumed_frames: Arc<AtomicU64>,
     underrun_count: Arc<AtomicU64>,
     needs_fallback: Arc<AtomicBool>,
@@ -185,12 +188,19 @@ pub struct AudioOutput {
 
 impl Default for AudioOutput {
     fn default() -> Self {
-        Self::new(Arc::new(SpscRingBuffer::new(48_000 * 4)))
+        Self::new(Arc::new(SpscRingBuffer::new(48_000)))
     }
 }
 
 impl AudioOutput {
     pub fn new(ring: Arc<SpscRingBuffer>) -> Self {
+        Self::with_output_gain(
+            ring,
+            Arc::new(AtomicU32::new(perceptual_volume_gain(1.0).to_bits())),
+        )
+    }
+
+    pub fn with_output_gain(ring: Arc<SpscRingBuffer>, output_gain_bits: Arc<AtomicU32>) -> Self {
         Self {
             snapshot: OutputSnapshot {
                 sample_rate: 48_000,
@@ -198,12 +208,17 @@ impl AudioOutput {
                 ..Default::default()
             },
             ring,
+            output_gain_bits,
             consumed_frames: Arc::new(AtomicU64::new(0)),
             underrun_count: Arc::new(AtomicU64::new(0)),
             needs_fallback: Arc::new(AtomicBool::new(false)),
             backend_stop: Arc::new(AtomicBool::new(false)),
             backend: ActiveBackend::None,
         }
+    }
+
+    pub fn output_gain_handle(&self) -> Arc<AtomicU32> {
+        self.output_gain_bits.clone()
     }
 
     pub fn ring(&self) -> Arc<SpscRingBuffer> {
@@ -257,6 +272,7 @@ impl AudioOutput {
                 underrun_count: self.underrun_count.clone(),
                 needs_fallback: self.needs_fallback.clone(),
                 active_stop: self.backend_stop.clone(),
+                output_gain_bits: self.output_gain_bits.clone(),
             };
             match crate::wasapi_exclusive::platform::try_start_exclusive(
                 self.ring.clone(),
@@ -318,95 +334,140 @@ impl AudioOutput {
         // which avoids unnecessary system SRC and guarantees reliable shared-stream init.
         let chosen_rate = def_cfg.sample_rate().max(rate.min(def_cfg.sample_rate()));
 
-        let config = StreamConfig {
-            channels,
-            sample_rate: chosen_rate,
-            buffer_size: BufferSize::Default,
+        let tight_buffer = match def_cfg.buffer_size() {
+            SupportedBufferSize::Range { min, max } => {
+                // ~15ms fixed buffer guarantees <25ms response to callback volume/mute updates.
+                let desired = ((chosen_rate as u64 * 15) / 1000) as u32;
+                BufferSize::Fixed(desired.clamp(*min, *max))
+            }
+            SupportedBufferSize::Unknown => BufferSize::Default,
         };
 
-        let ring = self.ring.clone();
-        let consumed = self.consumed_frames.clone();
-        let underruns = self.underrun_count.clone();
-        let err_flag = self.needs_fallback.clone();
-        let ch_usize = channels as usize;
+        let build_for = |buffer_size: BufferSize| -> Result<Stream, String> {
+            let config = StreamConfig {
+                channels,
+                sample_rate: chosen_rate,
+                buffer_size,
+            };
 
-        let err_cb = move |_err| {
-            err_flag.store(true, Ordering::Release);
+            let ring = self.ring.clone();
+            let gain_bits = self.output_gain_bits.clone();
+            let initial_gain = f32::from_bits(gain_bits.load(Ordering::Relaxed));
+            let mut smoother = OutputGainSmoother::new(chosen_rate, initial_gain);
+            let consumed = self.consumed_frames.clone();
+            let underruns = self.underrun_count.clone();
+            let err_flag = self.needs_fallback.clone();
+            let ch_usize = channels as usize;
+
+            let err_cb = move |_err| {
+                err_flag.store(true, Ordering::Release);
+            };
+
+            // Pre-allocate scratch buffer cleanly OUTSIDE the callback closure!
+            let mut scratch = vec![0.0f32; 8192 * 2];
+
+            match sample_format {
+                SampleFormat::F32 => device
+                    .build_output_stream(
+                        config,
+                        move |data: &mut [f32], _| {
+                            let frames = data.len() / ch_usize;
+                            let needed = frames * 2;
+                            if needed > scratch.len() {
+                                data.fill(0.0);
+                                return;
+                            }
+                            let got = ring.pop_frames_interleaved(&mut scratch[..needed]);
+                            if got < frames {
+                                scratch[got * 2..needed].fill(0.0);
+                            }
+                            apply_output_gain_stereo_f32(
+                                &mut scratch[..needed],
+                                &gain_bits,
+                                &mut smoother,
+                            );
+                            fill_cpal_f32(data, ch_usize, &scratch[..needed], got);
+                            if got > 0 {
+                                consumed.fetch_add(got as u64, Ordering::Relaxed);
+                            } else if !ring.is_paused_or_stopped() {
+                                underruns.fetch_add(1, Ordering::Relaxed);
+                            }
+                        },
+                        err_cb,
+                        None,
+                    )
+                    .map_err(|e| format!("Failed to build cpal f32 stream: {e}")),
+                SampleFormat::I16 => device
+                    .build_output_stream(
+                        config,
+                        move |data: &mut [i16], _| {
+                            let frames = data.len() / ch_usize;
+                            let needed = frames * 2;
+                            if needed > scratch.len() {
+                                data.fill(0);
+                                return;
+                            }
+                            let got = ring.pop_frames_interleaved(&mut scratch[..needed]);
+                            if got < frames {
+                                scratch[got * 2..needed].fill(0.0);
+                            }
+                            apply_output_gain_stereo_f32(
+                                &mut scratch[..needed],
+                                &gain_bits,
+                                &mut smoother,
+                            );
+                            fill_cpal_i16(data, ch_usize, &scratch[..needed], got);
+                            if got > 0 {
+                                consumed.fetch_add(got as u64, Ordering::Relaxed);
+                            } else if !ring.is_paused_or_stopped() {
+                                underruns.fetch_add(1, Ordering::Relaxed);
+                            }
+                        },
+                        err_cb,
+                        None,
+                    )
+                    .map_err(|e| format!("Failed to build cpal i16 stream: {e}")),
+                SampleFormat::U16 => device
+                    .build_output_stream(
+                        config,
+                        move |data: &mut [u16], _| {
+                            let frames = data.len() / ch_usize;
+                            let needed = frames * 2;
+                            if needed > scratch.len() {
+                                data.fill(u16::MAX / 2);
+                                return;
+                            }
+                            let got = ring.pop_frames_interleaved(&mut scratch[..needed]);
+                            if got < frames {
+                                scratch[got * 2..needed].fill(0.0);
+                            }
+                            apply_output_gain_stereo_f32(
+                                &mut scratch[..needed],
+                                &gain_bits,
+                                &mut smoother,
+                            );
+                            fill_cpal_u16(data, ch_usize, &scratch[..needed], got);
+                            if got > 0 {
+                                consumed.fetch_add(got as u64, Ordering::Relaxed);
+                            } else if !ring.is_paused_or_stopped() {
+                                underruns.fetch_add(1, Ordering::Relaxed);
+                            }
+                        },
+                        err_cb,
+                        None,
+                    )
+                    .map_err(|e| format!("Failed to build cpal u16 stream: {e}")),
+                other => Err(format!("Unsupported cpal sample format: {other:?}")),
+            }
         };
 
-        // Pre-allocate scratch buffer cleanly OUTSIDE the callback closure!
-        let mut scratch = vec![0.0f32; 8192 * 2];
-
-        let stream = match sample_format {
-            SampleFormat::F32 => device
-                .build_output_stream(
-                    config,
-                    move |data: &mut [f32], _| {
-                        let frames = data.len() / ch_usize;
-                        let needed = frames * 2;
-                        if needed > scratch.len() {
-                            // Safety guard for unusually huge callback bursts.
-                            data.fill(0.0);
-                            return;
-                        }
-                        let got = ring.pop_frames_interleaved(&mut scratch[..needed]);
-                        fill_cpal_f32(data, ch_usize, &scratch[..needed], got);
-                        if got > 0 {
-                            consumed.fetch_add(got as u64, Ordering::Relaxed);
-                        } else if !ring.is_paused_or_stopped() {
-                            underruns.fetch_add(1, Ordering::Relaxed);
-                        }
-                    },
-                    err_cb,
-                    None,
-                )
-                .map_err(|e| format!("Failed to build cpal f32 stream: {e}"))?,
-            SampleFormat::I16 => device
-                .build_output_stream(
-                    config,
-                    move |data: &mut [i16], _| {
-                        let frames = data.len() / ch_usize;
-                        let needed = frames * 2;
-                        if needed > scratch.len() {
-                            data.fill(0);
-                            return;
-                        }
-                        let got = ring.pop_frames_interleaved(&mut scratch[..needed]);
-                        fill_cpal_i16(data, ch_usize, &scratch[..needed], got);
-                        if got > 0 {
-                            consumed.fetch_add(got as u64, Ordering::Relaxed);
-                        } else if !ring.is_paused_or_stopped() {
-                            underruns.fetch_add(1, Ordering::Relaxed);
-                        }
-                    },
-                    err_cb,
-                    None,
-                )
-                .map_err(|e| format!("Failed to build cpal i16 stream: {e}"))?,
-            SampleFormat::U16 => device
-                .build_output_stream(
-                    config,
-                    move |data: &mut [u16], _| {
-                        let frames = data.len() / ch_usize;
-                        let needed = frames * 2;
-                        if needed > scratch.len() {
-                            data.fill(u16::MAX / 2);
-                            return;
-                        }
-                        let got = ring.pop_frames_interleaved(&mut scratch[..needed]);
-                        fill_cpal_u16(data, ch_usize, &scratch[..needed], got);
-                        if got > 0 {
-                            consumed.fetch_add(got as u64, Ordering::Relaxed);
-                        } else if !ring.is_paused_or_stopped() {
-                            underruns.fetch_add(1, Ordering::Relaxed);
-                        }
-                    },
-                    err_cb,
-                    None,
-                )
-                .map_err(|e| format!("Failed to build cpal u16 stream: {e}"))?,
-            other => return Err(format!("Unsupported cpal sample format: {other:?}")),
-        };
+        let stream = build_for(tight_buffer).or_else(|first_err| {
+            if matches!(tight_buffer, BufferSize::Default) {
+                Err(first_err)
+            } else {
+                build_for(BufferSize::Default)
+            }
+        })?;
 
         stream
             .play()

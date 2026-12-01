@@ -3,7 +3,7 @@
 
 #[cfg(windows)]
 pub mod platform {
-    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
     use std::sync::mpsc;
     use std::sync::Arc;
     use std::thread::{self, JoinHandle};
@@ -13,6 +13,7 @@ pub mod platform {
         WaveFormat,
     };
 
+    use crate::dsp::{apply_output_gain_stereo_f32, OutputGainSmoother};
     use crate::output::SpscRingBuffer;
 
     /// Hardware counters shared safely with the engine without mutex locks in the render thread.
@@ -21,6 +22,7 @@ pub mod platform {
         pub underrun_count: Arc<AtomicU64>,
         pub needs_fallback: Arc<AtomicBool>,
         pub active_stop: Arc<AtomicBool>,
+        pub output_gain_bits: Arc<AtomicU32>,
     }
 
     pub struct WasapiExclusiveHandle {
@@ -60,6 +62,7 @@ pub mod platform {
         let consumed = counters.consumed_frames.clone();
         let underruns = counters.underrun_count.clone();
         let needs_fallback = counters.needs_fallback.clone();
+        let output_gain_bits = counters.output_gain_bits.clone();
 
         let join = thread::Builder::new()
             .name("waveform-wasapi-excl".to_string())
@@ -133,16 +136,18 @@ pub mod platform {
                 };
                 let block_align = chosen_format.get_blockalign() as usize;
 
-                let (_def_period, min_period) = match audio_client.get_device_period() {
+                let (def_period, min_period) = match audio_client.get_device_period() {
                     Ok(p) => p,
                     Err(e) => {
                         let _ = init_tx.send(Err(format!("WASAPI get_device_period failed: {e}")));
                         return;
                     }
                 };
+                // Target ~12-15ms event-driven period (respecting hardware min_period) for <25ms volume latency.
+                let tight_target = min_period.max(120_000).min(def_period.max(min_period).max(150_000));
                 let desired_period = audio_client
-                    .calculate_aligned_period_near((3 * min_period) / 2, Some(128), &chosen_format)
-                    .unwrap_or(min_period.max(100_000));
+                    .calculate_aligned_period_near(tight_target, Some(128), &chosen_format)
+                    .unwrap_or(min_period.max(120_000));
 
                 let init_mode = StreamMode::EventsExclusive {
                     period_hns: desired_period,
@@ -150,13 +155,14 @@ pub mod platform {
                 if let Err(first_err) =
                     audio_client.initialize_client(&chosen_format, Direction::Render, init_mode, None)
                 {
-                    let Ok(frames) = audio_client.get_buffer_size() else {
-                        let _ = init_tx.send(Err(format!("WASAPI exclusive initialize failed: {first_err}")));
-                        return;
-                    };
-                    let aligned_period = calculate_period_100ns(frames as i64, actual_rate as i64);
+                    let aligned_period = audio_client
+                        .get_buffer_size()
+                        .ok()
+                        .filter(|&f| f > 0)
+                        .map(|frames| calculate_period_100ns(frames as i64, actual_rate as i64))
+                        .unwrap_or(def_period.max(min_period));
                     let Ok(new_client) = device.get_iaudioclient() else {
-                        let _ = init_tx.send(Err("WASAPI re-acquire client failed".to_string()));
+                        let _ = init_tx.send(Err(format!("WASAPI re-acquire client failed after: {first_err}")));
                         return;
                     };
                     audio_client = new_client;
@@ -210,6 +216,8 @@ pub mod platform {
 
                 let mut pcm_scratch = vec![0.0f32; buffer_frames.max(256) * 2];
                 let mut byte_scratch = vec![0u8; buffer_frames.max(256) * block_align.max(4)];
+                let initial_gain = f32::from_bits(output_gain_bits.load(Ordering::Relaxed));
+                let mut gain_smoother = OutputGainSmoother::new(actual_rate, initial_gain);
 
                 while !stop_for_thread.load(Ordering::Acquire) {
                     if h_event.wait_for_event(500).is_err() {
@@ -239,6 +247,13 @@ pub mod platform {
                             underruns.fetch_add(1, Ordering::Relaxed);
                         }
                     }
+
+                    // Apply lock-free perceptual master volume + ~20ms exponential ramp directly before packing.
+                    apply_output_gain_stereo_f32(
+                        &mut pcm_scratch[..needed_stereo],
+                        &output_gain_bits,
+                        &mut gain_smoother,
+                    );
 
                     let needed_bytes = frames * block_align;
                     if byte_scratch.len() < needed_bytes {

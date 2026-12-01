@@ -17,6 +17,39 @@ import type { AudioFrameMetrics } from '../lyricVisualizer/core/models';
 
 export type AudioEngineBackend = 'native_rust' | 'web_audio';
 
+/**
+ * Perceptual volume taper matching native Rust `dsp::perceptual_volume_gain` (v^2.5).
+ * Maps [0, 1] -> [0, 1] with exact endpoints 0 -> 0 and 1 -> 1.
+ */
+export function perceptualVolumeGain(linear: number): number {
+  if (typeof linear !== 'number' || !Number.isFinite(linear)) return 0;
+  const clamped = Math.max(0.0, Math.min(1.0, linear));
+  if (clamped <= 0) return 0;
+  if (clamped >= 1) return 1;
+  return Math.pow(clamped, 2.5);
+}
+
+function inferMimeHintFromTrack(track: Song): string | null {
+  const explicitMime = String((track as any)?.mimeType || '').trim().toLowerCase();
+  if (explicitMime.startsWith('audio/')) {
+    return explicitMime.split(';')[0].trim();
+  }
+  const url = String(track.streamUrl || '').toLowerCase();
+  if (url.includes('.flac') || url.includes('audio/flac')) return 'audio/flac';
+  if (url.includes('.m4a') || url.includes('.mp4') || url.includes('audio/mp4')) return 'audio/mp4';
+  if (url.includes('.webm') || url.includes('audio/webm')) return 'audio/webm';
+  if (url.includes('.ogg') || url.includes('.opus') || url.includes('audio/ogg')) return 'audio/ogg';
+  if (url.includes('.mp3') || url.includes('audio/mpeg')) return 'audio/mpeg';
+  if (url.includes('.wav') || url.includes('audio/wav')) return 'audio/wav';
+
+  const quality = String(track.sourceQuality || '').toLowerCase();
+  if (quality.includes('flac') || quality.includes('lossless')) return 'audio/flac';
+  if (quality.includes('opus') || quality.includes('webm')) return 'audio/webm';
+  if (quality.includes('aac') || quality.includes('m4a')) return 'audio/mp4';
+  if (quality.includes('mp3')) return 'audio/mpeg';
+  return null;
+}
+
 export interface NativeLoudnessSettings {
   enabled: boolean;
   targetLufs: number;
@@ -1261,6 +1294,8 @@ export class AudioEngine {
   private nativeSpectrum: number[] = [];
   private nativeEndedEmittedForToken = -1;
   private nativeExclusiveMode = false;
+  private pendingNativeVolume: number | null = null;
+  private nativeVolumeRafId: number | null = null;
   private nativeLoudnessCfg: NativeLoudnessSettings = {
     enabled: true,
     targetLufs: -14,
@@ -1300,7 +1335,7 @@ export class AudioEngine {
       try {
         this.decksBus = this.ctx.createGain();
         this.masterVolumeNode = this.ctx.createGain();
-        this.masterVolumeNode.gain.setValueAtTime(this.globalVolume, this.ctx.currentTime);
+        this.applyMasterGainParam(perceptualVolumeGain(this.globalVolume), false);
 
         this.analyserNode = this.ctx.createAnalyser();
         this.visualizer.attachAnalyser(this.analyserNode);
@@ -1694,6 +1729,100 @@ export class AudioEngine {
     return /^[A-Za-z0-9_-]{11}$/.test(id) ? id : null;
   }
 
+  private resolveHttpStreamUrl(track: Song): string | null {
+    if (this.resolveLocalFilePath(track)) return null;
+    const rawUrl = String(track.streamUrl || '').trim();
+    if (!rawUrl) return null;
+    if (
+      rawUrl.startsWith('http://') ||
+      rawUrl.startsWith('https://') ||
+      rawUrl.startsWith('waveform-stream://')
+    ) {
+      return rawUrl;
+    }
+    return null;
+  }
+
+  private cancelNativeVolumeRaf(): void {
+    if (this.nativeVolumeRafId !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(this.nativeVolumeRafId);
+    }
+    this.nativeVolumeRafId = null;
+    this.pendingNativeVolume = null;
+  }
+
+  private scheduleNativeVolumeSync(linear: number): void {
+    if (!hasPlatformBridge()) return;
+    const bridge = getPlatformBridge();
+    if (!bridge.nativeAudioSetVolume) return;
+
+    this.pendingNativeVolume = linear;
+    if (linear <= 0.0001 || typeof requestAnimationFrame !== 'function') {
+      if (this.nativeVolumeRafId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(this.nativeVolumeRafId);
+        this.nativeVolumeRafId = null;
+      }
+      this.pendingNativeVolume = null;
+      void bridge.nativeAudioSetVolume(linear).catch((err) => {
+        console.warn('[NativeAudio] setVolume failed:', err);
+      });
+      return;
+    }
+
+    if (this.nativeVolumeRafId !== null) return;
+    this.nativeVolumeRafId = requestAnimationFrame(() => {
+      this.nativeVolumeRafId = null;
+      const latest = this.pendingNativeVolume;
+      this.pendingNativeVolume = null;
+      if (latest !== null && hasPlatformBridge()) {
+        void getPlatformBridge().nativeAudioSetVolume?.(latest)?.catch?.((err) => {
+          console.warn('[NativeAudio] setVolume failed:', err);
+        });
+      }
+    });
+  }
+
+  private applyMasterGainParam(targetGain: number, ramp: boolean): void {
+    if (!this.masterVolumeNode || !this.ctx) return;
+    const gainParam = this.masterVolumeNode.gain as AudioParam & {
+      exponentialRampToValueAtTime?: (value: number, endTime: number) => void;
+    };
+    const safeTarget = Math.max(0.0, Math.min(1.0, targetGain));
+    try {
+      const now = this.ctx.currentTime;
+      if (typeof gainParam.cancelScheduledValues === 'function') {
+        gainParam.cancelScheduledValues(now);
+      }
+      if (ramp && this.ctx.state !== 'suspended') {
+        if (typeof gainParam.exponentialRampToValueAtTime === 'function') {
+          if (typeof gainParam.setValueAtTime === 'function') {
+            gainParam.setValueAtTime(Math.max(0.0001, gainParam.value || 0.0001), now);
+          }
+          gainParam.exponentialRampToValueAtTime(Math.max(0.0001, safeTarget), now + 0.02);
+          if (safeTarget <= 0.0001 && typeof gainParam.setValueAtTime === 'function') {
+            gainParam.setValueAtTime(0, now + 0.022);
+          }
+          return;
+        }
+        if (typeof gainParam.setTargetAtTime === 'function') {
+          gainParam.setTargetAtTime(safeTarget, now, 0.02);
+          return;
+        }
+      }
+      if (typeof gainParam.setValueAtTime === 'function') {
+        gainParam.setValueAtTime(safeTarget, now);
+      } else {
+        gainParam.value = safeTarget;
+      }
+    } catch {
+      try {
+        gainParam.value = safeTarget;
+      } catch {
+        // Fallback
+      }
+    }
+  }
+
   private stopNativePolling(): void {
     if (this.nativePollTimer !== null) {
       clearInterval(this.nativePollTimer);
@@ -1771,6 +1900,7 @@ export class AudioEngine {
   private syncDspSettingsToNative(): void {
     if (!hasPlatformBridge()) return;
     const bridge = getPlatformBridge();
+    this.cancelNativeVolumeRaf();
     void bridge.nativeAudioSetVolume?.(this.globalVolume);
     void bridge.nativeAudioSetEq?.({
       enabled: true,
@@ -1806,19 +1936,49 @@ export class AudioEngine {
 
     if (deck === 'standby') {
       const localNext = this.resolveLocalFilePath(track);
-      if (this.activeBackend === 'native_rust' && localNext && hasPlatformBridge()) {
-        try {
-          await getPlatformBridge().nativeAudioPreloadNextLocal?.({
-            trackId: track.videoId,
-            filePath: localNext,
-            title: track.title,
-          });
-        } catch {
-          // Non-fatal preload fallback
+      const httpNext = localNext ? null : this.resolveHttpStreamUrl(track);
+      if (this.activeBackend === 'native_rust' && hasPlatformBridge()) {
+        const bridge = getPlatformBridge();
+        if (localNext) {
+          try {
+            await bridge.nativeAudioPreloadNextLocal?.({
+              trackId: track.videoId,
+              filePath: localNext,
+              title: track.title,
+            });
+          } catch (err) {
+            console.warn('[NativeAudio] Preload next local failed:', err);
+          }
+        } else if (httpNext) {
+          try {
+            await bridge.nativeAudioPreloadNextHttp?.({
+              trackId: track.videoId,
+              url: httpNext,
+              mimeHint: inferMimeHintFromTrack(track),
+              durationMs: track.durationSec ? Math.round(track.durationSec * 1000) : null,
+              title: track.title,
+            });
+          } catch (err) {
+            console.warn('[NativeAudio] Preload next HTTP failed:', err);
+          }
         }
       }
       target.needsStreamReResolution = false;
       target.load(track);
+      return;
+    }
+
+    const isStreamEnrichmentReload =
+      this.activeBackend === 'native_rust' &&
+      this.nativeLastSnapshot?.trackId === track.videoId &&
+      !['error', 'ended', 'idle'].includes(this.nativeLastSnapshot?.state || '') &&
+      target.track?.videoId === track.videoId &&
+      !target.track?.streamUrl &&
+      Boolean(track.streamUrl);
+    if (isStreamEnrichmentReload) {
+      target.track = track;
+      target.needsStreamReResolution = false;
+      this._emitStateChange('load');
       return;
     }
 
@@ -1840,24 +2000,53 @@ export class AudioEngine {
       if (token !== this.playbackToken) return;
       if (nativeReady) {
         const localPath = this.resolveLocalFilePath(track);
+        const httpUrl = this.resolveHttpStreamUrl(track);
         const ytId = this.resolveYoutubeVideoId(track);
-        if (localPath || ytId) {
+        if (localPath || httpUrl || ytId) {
           try {
             target.pause();
             target.setGain(0.0);
-            const snap = localPath
-              ? await bridge.nativeAudioLoadLocal?.({
+            let snap: any = null;
+            if (localPath) {
+              snap = await bridge.nativeAudioLoadLocal?.({
+                trackId: track.videoId,
+                filePath: localPath,
+                title: track.title,
+                autoplay: true,
+              });
+            } else if (httpUrl) {
+              try {
+                snap = await bridge.nativeAudioLoadHttp?.({
                   trackId: track.videoId,
-                  filePath: localPath,
-                  title: track.title,
-                  autoplay: true,
-                })
-              : await bridge.nativeAudioLoadYoutube?.({
-                  trackId: track.videoId,
-                  videoId: ytId!,
+                  url: httpUrl,
+                  mimeHint: inferMimeHintFromTrack(track),
+                  durationMs: track.durationSec ? Math.round(track.durationSec * 1000) : null,
                   title: track.title,
                   autoplay: true,
                 });
+              } catch (httpErr) {
+                console.warn(
+                  '[NativeAudio] nativeAudioLoadHttp error:',
+                  httpErr instanceof Error ? httpErr.message : String(httpErr)
+                );
+              }
+              if ((!snap || snap.state === 'error') && ytId && !httpUrl.startsWith('waveform-stream://yt')) {
+                console.warn('[NativeAudio] HTTP stream failed, retrying via YouTube resolver:', track.videoId);
+                snap = await bridge.nativeAudioLoadYoutube?.({
+                  trackId: track.videoId,
+                  videoId: ytId,
+                  title: track.title,
+                  autoplay: true,
+                });
+              }
+            } else if (ytId) {
+              snap = await bridge.nativeAudioLoadYoutube?.({
+                trackId: track.videoId,
+                videoId: ytId,
+                title: track.title,
+                autoplay: true,
+              });
+            }
             if (token !== this.playbackToken) return;
             if (snap && snap.state !== 'error') {
               this.activeBackend = 'native_rust';
@@ -1880,8 +2069,15 @@ export class AudioEngine {
               this._emitStateChange('load');
               return;
             }
-          } catch {
-            // Fall through seamlessly to Web Audio fallback
+            console.warn(
+              '[NativeAudio] Falling back to Web Audio backend:',
+              snap?.lastError || snap?.state || 'empty snapshot'
+            );
+          } catch (err) {
+            console.warn(
+              '[NativeAudio] Load failed, falling back to Web Audio backend:',
+              err instanceof Error ? err.message : String(err)
+            );
           }
         }
       }
@@ -1983,15 +2179,7 @@ export class AudioEngine {
     }
     if (this.ctx && this.ctx.state === 'suspended') {
       this.ctx.resume().then(() => {
-        if (this.masterVolumeNode && this.ctx) {
-          try {
-            const now = this.ctx.currentTime;
-            this.masterVolumeNode.gain.cancelScheduledValues(now);
-            this.masterVolumeNode.gain.setValueAtTime(this.globalVolume, now);
-          } catch {
-            this.masterVolumeNode.gain.value = this.globalVolume;
-          }
-        }
+        this.applyMasterGainParam(perceptualVolumeGain(this.globalVolume), false);
       }).catch(() => {});
     }
     current.play();
@@ -2046,7 +2234,11 @@ export class AudioEngine {
       this.nativePositionMs = clamped;
       current.positionMs = clamped;
       if (hasPlatformBridge()) {
-        void getPlatformBridge().nativeAudioSeekMs?.(clamped);
+        void getPlatformBridge()
+          .nativeAudioSeekMs?.(clamped)
+          ?.catch?.((err) => {
+            console.warn('[NativeAudio] seekMs failed:', err);
+          });
       }
       this._emitStateChange('seek');
       return;
@@ -2066,25 +2258,10 @@ export class AudioEngine {
     }
     this.globalVolume = Math.max(0.0, Math.min(1.0, gain));
     if (this.activeBackend === 'native_rust' && hasPlatformBridge()) {
-      void getPlatformBridge().nativeAudioSetVolume?.(this.globalVolume);
+      this.scheduleNativeVolumeSync(this.globalVolume);
     }
-    if (this.masterVolumeNode && this.ctx) {
-      try {
-        const now = this.ctx.currentTime;
-        this.masterVolumeNode.gain.cancelScheduledValues(now);
-        if (this.ctx.state === 'suspended') {
-          this.masterVolumeNode.gain.setValueAtTime(this.globalVolume, now);
-        } else {
-          this.masterVolumeNode.gain.setTargetAtTime(this.globalVolume, now, 0.02);
-        }
-      } catch {
-        try {
-          this.masterVolumeNode.gain.value = this.globalVolume;
-        } catch {
-          // Fallback
-        }
-      }
-    }
+    const perceptual = perceptualVolumeGain(this.globalVolume);
+    this.applyMasterGainParam(perceptual, true);
     this.deckA.setFallbackVolume(this.globalVolume);
     this.deckB.setFallbackVolume(this.globalVolume);
     this._emitStateChange('volume');
@@ -2671,6 +2848,7 @@ export class AudioEngine {
   }
 
   dispose(): void {
+    this.cancelNativeVolumeRaf();
     this.stopDeviceMonitoring();
     this.stopNativePolling();
     if (this.activeBackend === 'native_rust' && hasPlatformBridge()) {

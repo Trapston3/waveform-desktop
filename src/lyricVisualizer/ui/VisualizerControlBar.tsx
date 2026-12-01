@@ -56,6 +56,8 @@ import {
   useLyricVisualizerStore,
 } from '../state/lyricVisualizerStore';
 import { getSharedWaveFormPlaybackBridge } from '../bridge/waveFormPlaybackBridge';
+import { useSettingsStore } from '../../state/settingsStore';
+import { LYRICS_DISPLAY_TIERS, type LyricsDisplayTier } from '../../models/Settings';
 
 export interface VisualizerControlBarProps {
   className?: string;
@@ -113,6 +115,10 @@ export const VisualizerControlBar: React.FC<VisualizerControlBarProps> = ({
   const config = useLyricVisualizerStore((s) => s.config);
   const currentSongOffsetMs = useLyricVisualizerStore((s) => s.currentSongOffsetMs);
   const availableMonitors = useLyricVisualizerStore((s) => s.availableMonitors);
+  const lyricsDisplayTier = useSettingsStore(
+    (s) => (s.settings['lyrics.displayTier'] as LyricsDisplayTier | undefined) || 'synced'
+  );
+  const updateSettings = useSettingsStore((s) => s.updateSettings);
 
   const [secondsDraft, setSecondsDraft] = useState(() => (currentSongOffsetMs / 1000).toFixed(1));
 
@@ -836,6 +842,31 @@ export const VisualizerControlBar: React.FC<VisualizerControlBarProps> = ({
               </button>
             </div>
           )}
+
+          <div
+            role="group"
+            aria-label="Lyrics display tier"
+            data-testid="visualizer-bar-lyrics-tier-toggle"
+            className="inline-flex items-center rounded-lg bg-white/10 border border-white/15 p-0.5 text-[10px]"
+          >
+            {LYRICS_DISPLAY_TIERS.map((tier) => {
+              const selected = lyricsDisplayTier === tier;
+              return (
+                <button
+                  key={tier}
+                  type="button"
+                  onClick={() => void updateSettings({ 'lyrics.displayTier': tier })}
+                  className={`px-1.5 py-0.5 rounded-md font-semibold capitalize transition-colors cursor-pointer ${
+                    selected
+                      ? 'bg-[var(--color-accent)] text-[var(--color-accent-contrast,white)]'
+                      : 'text-white/70 hover:text-white'
+                  }`}
+                >
+                  {tier}
+                </button>
+              );
+            })}
+          </div>
 
           {onSwitchToClassic && (
             <button

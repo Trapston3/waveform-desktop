@@ -34,6 +34,9 @@ import {
   resolveYoutubeStreamForIpc,
   resolveYoutubeStreamProtocolRequest,
   resolveRemoteAudioProxyRequest,
+  ensureNativeLoopbackProxyServer,
+  translateToLoopbackHttpUrl,
+  closeNativeLoopbackProxyServer,
   destroyAllSabrStreams,
 } from './youtubeSabrStream.js';
 import { createLyricVisualizerPlatformController } from './lyricVisualizerPlatform.js';
@@ -78,10 +81,12 @@ import {
   nativeAudioGetState,
   nativeAudioGetWaveform,
   nativeAudioListDevices,
+  nativeAudioLoadHttp,
   nativeAudioLoadLocal,
   nativeAudioLoadYoutube,
   nativeAudioPause,
   nativeAudioPlay,
+  nativeAudioPreloadNextHttp,
   nativeAudioPreloadNextLocal,
   nativeAudioSeekMs,
   nativeAudioSetAcapellaSolo,
@@ -1912,6 +1917,50 @@ if (!gotTheLock) {
       }
     );
 
+    const getYoutubeCookieForNative = async (): Promise<string | null> => {
+      if (accountsState.ytmusic?.cookie) {
+        return accountsState.ytmusic.cookie;
+      }
+      for (const ses of [session.fromPartition('persist:ytmusic'), session.defaultSession]) {
+        try {
+          const cookies = await ses.cookies.get({ domain: 'youtube.com' });
+          if (cookies.length > 0) {
+            return cookies.map((c) => `${c.name}=${c.value}`).join('; ');
+          }
+        } catch {
+          // Non-fatal cookie read
+        }
+      }
+      return null;
+    };
+
+    const prepareNativeHttpTarget = async (
+      rawUrl: string,
+      rawHeaders?: Record<string, string> | null
+    ): Promise<{ url: string; headers: Record<string, string> | null }> => {
+      const trimmed = String(rawUrl || '').trim();
+      const merged: Record<string, string> = { ...(rawHeaders || {}) };
+      if (trimmed.startsWith('waveform-stream://')) {
+        const loopback = await ensureNativeLoopbackProxyServer();
+        const translated = translateToLoopbackHttpUrl(trimmed, loopback);
+        if (!translated) {
+          throw new Error(`Invalid waveform-stream URL: ${trimmed}`);
+        }
+        return {
+          url: translated.url,
+          headers: { ...merged, ...translated.headers },
+        };
+      }
+      if (trimmed.includes('jiosaavn.com') || trimmed.includes('saavncdn.com')) {
+        if (!merged['Origin'] && !merged['origin']) merged['Origin'] = 'https://www.jiosaavn.com';
+        if (!merged['Referer'] && !merged['referer']) merged['Referer'] = 'https://www.jiosaavn.com/';
+      }
+      return {
+        url: trimmed,
+        headers: Object.keys(merged).length > 0 ? merged : null,
+      };
+    };
+
     ipcMain.handle('native-audio:available', () => isNativeAudioAvailable());
     ipcMain.handle(
       'native-audio:loadLocal',
@@ -1929,6 +1978,46 @@ if (!gotTheLock) {
       }
     );
     ipcMain.handle(
+      'native-audio:loadHttp',
+      async (
+        _event,
+        payload: {
+          trackId: string;
+          url: string;
+          headers?: Record<string, string> | null;
+          mimeHint?: string | null;
+          durationMs?: number | null;
+          title?: string | null;
+          autoplay?: boolean;
+        }
+      ) => {
+        if (!payload?.trackId || !payload?.url) return null;
+        try {
+          const target = await prepareNativeHttpTarget(payload.url, payload.headers);
+          return await nativeAudioLoadHttp(payload.trackId, target.url, {
+            headers: target.headers,
+            mimeHint: payload.mimeHint ?? null,
+            durationMs: payload.durationMs ?? null,
+            title: payload.title ?? null,
+            autoplay: payload.autoplay ?? true,
+          });
+        } catch (err) {
+          const safeHost = (() => {
+            try {
+              return new URL(payload.url).host || payload.url.slice(0, 48);
+            } catch {
+              return 'invalid-url';
+            }
+          })();
+          console.warn(
+            `[NativeAudio] native-audio:loadHttp failed for ${payload.trackId} (${safeHost}):`,
+            err instanceof Error ? err.message : String(err)
+          );
+          throw err;
+        }
+      }
+    );
+    ipcMain.handle(
       'native-audio:loadYoutube',
       async (
         _event,
@@ -1943,24 +2032,48 @@ if (!gotTheLock) {
         }
       ) => {
         if (!payload?.trackId || !payload?.videoId) return null;
-        let cookie = payload.cookie ?? null;
-        if (!cookie) {
-          try {
-            const cookies = await session.defaultSession.cookies.get({ domain: 'youtube.com' });
-            if (cookies.length > 0) {
-              cookie = cookies.map((c) => `${c.name}=${c.value}`).join('; ');
-            }
-          } catch {
-            // Non-fatal cookie read
+        const cookie = payload.cookie ?? (await getYoutubeCookieForNative());
+        let directError: unknown = null;
+        try {
+          const directSnap = await nativeAudioLoadYoutube(payload.trackId, payload.videoId, {
+            cookie,
+            poToken: payload.poToken ?? null,
+            visitorData: payload.visitorData ?? null,
+            title: payload.title ?? null,
+            autoplay: payload.autoplay ?? true,
+          });
+          if (directSnap && directSnap.state !== 'error') {
+            return directSnap;
           }
+          directError = directSnap?.lastError || 'Direct InnerTube returned error state';
+        } catch (err) {
+          directError = err instanceof Error ? err.message : String(err);
         }
-        return nativeAudioLoadYoutube(payload.trackId, payload.videoId, {
-          cookie,
-          poToken: payload.poToken ?? null,
-          visitorData: payload.visitorData ?? null,
-          title: payload.title ?? null,
-          autoplay: payload.autoplay ?? true,
-        });
+
+        console.info(
+          `[NativeAudio] Routing YouTube ${payload.videoId} through Electron loopback proxy (${String(directError)})`
+        );
+        try {
+          const resolved = await resolveYoutubeStreamForIpc(payload.videoId).catch(() => null);
+          const loopback = await ensureNativeLoopbackProxyServer();
+          const loopbackUrl = `http://127.0.0.1:${loopback.port}/yt?v=${encodeURIComponent(payload.videoId)}`;
+          return await nativeAudioLoadHttp(payload.trackId, loopbackUrl, {
+            headers: { 'X-WaveForm-Proxy-Token': loopback.token },
+            mimeHint: resolved?.mimeType ?? null,
+            durationMs:
+              resolved?.durationSec && Number.isFinite(resolved.durationSec)
+                ? Math.round(resolved.durationSec * 1000)
+                : null,
+            title: payload.title ?? null,
+            autoplay: payload.autoplay ?? true,
+          });
+        } catch (proxyErr) {
+          console.warn(
+            `[NativeAudio] Loopback proxy load failed for YouTube ${payload.videoId}:`,
+            proxyErr instanceof Error ? proxyErr.message : String(proxyErr)
+          );
+          throw proxyErr;
+        }
       }
     );
     ipcMain.handle(
@@ -1971,6 +2084,37 @@ if (!gotTheLock) {
       ) => {
         if (!payload?.trackId || !payload?.filePath) return null;
         return nativeAudioPreloadNextLocal(payload.trackId, payload.filePath, payload.title ?? null);
+      }
+    );
+    ipcMain.handle(
+      'native-audio:preloadNextHttp',
+      async (
+        _event,
+        payload: {
+          trackId: string;
+          url: string;
+          headers?: Record<string, string> | null;
+          mimeHint?: string | null;
+          durationMs?: number | null;
+          title?: string | null;
+        }
+      ) => {
+        if (!payload?.trackId || !payload?.url) return null;
+        try {
+          const target = await prepareNativeHttpTarget(payload.url, payload.headers);
+          return await nativeAudioPreloadNextHttp(payload.trackId, target.url, {
+            headers: target.headers,
+            mimeHint: payload.mimeHint ?? null,
+            durationMs: payload.durationMs ?? null,
+            title: payload.title ?? null,
+          });
+        } catch (err) {
+          console.warn(
+            `[NativeAudio] native-audio:preloadNextHttp failed for ${payload.trackId}:`,
+            err instanceof Error ? err.message : String(err)
+          );
+          return null;
+        }
       }
     );
     ipcMain.handle('native-audio:play', () => nativeAudioPlay());
@@ -2074,5 +2218,6 @@ if (!gotTheLock) {
     getSharedDiscordRpc().shutdown();
     void stopPartyLanHost();
     void destroyAllSabrStreams();
+    void closeNativeLoopbackProxyServer();
   });
 }

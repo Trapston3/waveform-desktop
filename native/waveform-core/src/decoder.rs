@@ -92,12 +92,27 @@ impl StreamingDecoder {
         source: Box<dyn MediaSource>,
         ext_hint: Option<&str>,
     ) -> Result<Self, String> {
+        Self::open_source_with_mime(source, ext_hint, None)
+    }
+
+    /// Open any Symphonia `MediaSource` with both explicit file extension and MIME type hints.
+    pub fn open_source_with_mime(
+        source: Box<dyn MediaSource>,
+        ext_hint: Option<&str>,
+        mime_hint: Option<&str>,
+    ) -> Result<Self, String> {
         let mss = MediaSourceStream::new(source, Default::default());
         let mut hint = Hint::new();
         if let Some(ext) = ext_hint {
             let trimmed = ext.trim().trim_start_matches('.');
             if !trimmed.is_empty() {
                 hint.with_extension(trimmed);
+            }
+        }
+        if let Some(mime) = mime_hint {
+            let base = mime.split(';').next().unwrap_or("").trim();
+            if !base.is_empty() {
+                hint.mime_type(base);
             }
         }
 
@@ -161,6 +176,52 @@ impl StreamingDecoder {
         })
     }
 
+    /// Open a remote/proxy HTTP stream using magic-byte sniffing, HTTP `Content-Type`,
+    /// caller MIME hints, and URL fallback hints before Symphonia probes.
+    pub fn open_http_source(
+        mut source: crate::sabr::HttpRangeMediaSource,
+        mime_hint: Option<&str>,
+        url_hint: Option<&str>,
+        duration_fallback_ms: Option<u64>,
+    ) -> Result<Self, String> {
+        let header = source.peek_header(32);
+        let resp_ct = source.content_type().map(|s| s.to_string());
+        let preferred_mime = mime_hint
+            .filter(|m| !m.trim().is_empty())
+            .or(resp_ct.as_deref());
+        let (ext, mime) = sniff_container_hint(&header, preferred_mime, url_hint);
+        let ext_resolved = ext.or_else(|| Some(source.ext_hint()));
+        let mime_resolved = mime.or(preferred_mime);
+        let source_dur = source.duration_ms();
+        let mut decoder = Self::open_source_with_mime(Box::new(source), ext_resolved, mime_resolved)?;
+        if decoder.info.duration_ms == 0 {
+            decoder.info.duration_ms = duration_fallback_ms.unwrap_or(0).max(source_dur);
+        }
+        Ok(decoder)
+    }
+
+    fn handle_reset_required(&mut self) {
+        if let Some(track) = self.format.tracks().iter().find(|t| t.id == self.track_id) {
+            if let Some(audio_params) = track.codec_params.as_ref().and_then(|p| p.audio()) {
+                if let Ok(rebuilt) = get_codec_registry()
+                    .make_audio_decoder(audio_params, &AudioDecoderOptions::default())
+                {
+                    if let Some(sr) = audio_params.sample_rate {
+                        self.info.sample_rate = sr;
+                    }
+                    if let Some(ch) = audio_params.channels.as_ref().map(|c| c.count() as u16) {
+                        if ch > 0 {
+                            self.info.channels = ch;
+                        }
+                    }
+                    self.decoder = rebuilt;
+                    return;
+                }
+            }
+        }
+        self.decoder.reset();
+    }
+
     pub fn info(&self) -> &StreamAudioInfo {
         &self.info
     }
@@ -222,7 +283,7 @@ impl StreamingDecoder {
                     return Ok(false);
                 }
                 Err(Error::ResetRequired) => {
-                    self.decoder.reset();
+                    self.handle_reset_required();
                     continue;
                 }
                 Err(err) => return Err(format!("Demux packet error: {err}")),
@@ -236,7 +297,7 @@ impl StreamingDecoder {
                 Ok(buf) => buf,
                 Err(Error::DecodeError(_)) => continue,
                 Err(Error::ResetRequired) => {
-                    self.decoder.reset();
+                    self.handle_reset_required();
                     continue;
                 }
                 Err(err) => return Err(format!("Audio decode error: {err}")),
@@ -291,7 +352,7 @@ impl StreamingDecoder {
                     return Ok(false);
                 }
                 Err(Error::ResetRequired) => {
-                    self.decoder.reset();
+                    self.handle_reset_required();
                     continue;
                 }
                 Err(err) => return Err(format!("Demux packet error: {err}")),
@@ -305,7 +366,7 @@ impl StreamingDecoder {
                 Ok(buf) => buf,
                 Err(Error::DecodeError(_)) => continue,
                 Err(Error::ResetRequired) => {
-                    self.decoder.reset();
+                    self.handle_reset_required();
                     continue;
                 }
                 Err(err) => return Err(format!("Audio decode error: {err}")),
@@ -452,12 +513,109 @@ pub fn decode_file(path: impl AsRef<Path>) -> Result<DecodedAudio, String> {
     })
 }
 
+/// Sniff audio container `(extension, mime_type)` from header magic bytes, HTTP/explicit MIME hints,
+/// or URL/file path extensions.
+pub fn sniff_container_hint(
+    header: &[u8],
+    mime_hint: Option<&str>,
+    path_or_url: Option<&str>,
+) -> (Option<&'static str>, Option<&'static str>) {
+    if header.len() >= 4 && header[0..4] == [0x1A, 0x45, 0xDF, 0xA3] {
+        return (Some("webm"), Some("audio/webm"));
+    }
+    if header.len() >= 8 && &header[4..8] == b"ftyp" {
+        return (Some("m4a"), Some("audio/mp4"));
+    }
+    if header.len() >= 4 && &header[0..4] == b"fLaC" {
+        return (Some("flac"), Some("audio/flac"));
+    }
+    if header.len() >= 4 && &header[0..4] == b"OggS" {
+        return (Some("ogg"), Some("audio/ogg"));
+    }
+    if header.len() >= 12 && &header[0..4] == b"RIFF" && &header[8..12] == b"WAVE" {
+        return (Some("wav"), Some("audio/wav"));
+    }
+    if header.len() >= 4 && &header[0..4] == b"FORM" {
+        return (Some("aiff"), Some("audio/aiff"));
+    }
+    if header.len() >= 2 && header[0] == 0xFF && (header[1] & 0xF6) == 0xF0 {
+        return (Some("aac"), Some("audio/aac"));
+    }
+    if (header.len() >= 3 && &header[0..3] == b"ID3")
+        || (header.len() >= 2 && header[0] == 0xFF && (header[1] & 0xE0) == 0xE0)
+    {
+        return (Some("mp3"), Some("audio/mpeg"));
+    }
+
+    if let Some(mime) = mime_hint {
+        let lower = mime.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+        if lower.contains("webm") || lower.contains("matroska") {
+            return (Some("webm"), Some("audio/webm"));
+        }
+        if lower.contains("mp4") || lower.contains("m4a") || lower.contains("mp4a") {
+            return (Some("m4a"), Some("audio/mp4"));
+        }
+        if lower.contains("aac") {
+            return (Some("aac"), Some("audio/aac"));
+        }
+        if lower.contains("flac") {
+            return (Some("flac"), Some("audio/flac"));
+        }
+        if lower.contains("ogg") || lower.contains("opus") {
+            return (Some("ogg"), Some("audio/ogg"));
+        }
+        if lower.contains("mpeg") || lower.contains("mp3") {
+            return (Some("mp3"), Some("audio/mpeg"));
+        }
+        if lower.contains("wav") || lower.contains("wave") {
+            return (Some("wav"), Some("audio/wav"));
+        }
+    }
+
+    if let Some(raw) = path_or_url {
+        let clean = raw.split(['?', '#']).next().unwrap_or(raw);
+        if let Some(ext) = Path::new(clean).extension().and_then(|s| s.to_str()) {
+            match ext.to_ascii_lowercase().as_str() {
+                "webm" => return (Some("webm"), Some("audio/webm")),
+                "m4a" | "mp4" => return (Some("m4a"), Some("audio/mp4")),
+                "aac" => return (Some("aac"), Some("audio/aac")),
+                "flac" => return (Some("flac"), Some("audio/flac")),
+                "ogg" | "opus" => return (Some("ogg"), Some("audio/ogg")),
+                "mp3" => return (Some("mp3"), Some("audio/mpeg")),
+                "wav" => return (Some("wav"), Some("audio/wav")),
+                _ => {}
+            }
+        }
+    }
+
+    (None, None)
+}
+
 /// Decode an entire file into interleaved stereo `f32` PCM resampled to `target_rate`.
 pub fn decode_file_stereo_resampled(
     path: impl AsRef<Path>,
     target_rate: u32,
 ) -> Result<DecodedAudio, String> {
-    let mut stream = StreamingDecoder::open_file(path)?;
+    let stream = StreamingDecoder::open_file(path)?;
+    decode_stream_stereo_resampled(stream, target_rate)
+}
+
+/// Decode an entire HTTP/SABR stream into interleaved stereo `f32` PCM resampled to `target_rate`.
+pub fn decode_http_stereo_resampled(
+    source: crate::sabr::HttpRangeMediaSource,
+    mime_hint: Option<&str>,
+    url_hint: Option<&str>,
+    duration_fallback_ms: Option<u64>,
+    target_rate: u32,
+) -> Result<DecodedAudio, String> {
+    let stream = StreamingDecoder::open_http_source(source, mime_hint, url_hint, duration_fallback_ms)?;
+    decode_stream_stereo_resampled(stream, target_rate)
+}
+
+fn decode_stream_stereo_resampled(
+    mut stream: StreamingDecoder,
+    target_rate: u32,
+) -> Result<DecodedAudio, String> {
     let mut raw_stereo = Vec::new();
     let mut resampled = Vec::new();
     let mut resampler = StereoResampler::new(stream.info().sample_rate, target_rate);
@@ -557,5 +715,185 @@ mod tests {
             (4700..=4900).contains(&out_frames),
             "Expected ~4800 frames, got {out_frames}"
         );
+    }
+
+    #[test]
+    fn sniff_container_hint_detects_magic_bytes_without_extension() {
+        assert_eq!(
+            sniff_container_hint(&[0x1A, 0x45, 0xDF, 0xA3, 0x9F, 0x42], None, Some("http://127.0.0.1/stream")),
+            (Some("webm"), Some("audio/webm"))
+        );
+        assert_eq!(
+            sniff_container_hint(&[0, 0, 0, 24, b'f', b't', b'y', b'p', b'M', b'4', b'A', b' '], None, Some("http://127.0.0.1/stream")),
+            (Some("m4a"), Some("audio/mp4"))
+        );
+        assert_eq!(
+            sniff_container_hint(b"fLaC\x00\x00\x00\x22", None, None),
+            (Some("flac"), Some("audio/flac"))
+        );
+        assert_eq!(
+            sniff_container_hint(b"RIFF\x24\x00\x00\x00WAVE", None, None),
+            (Some("wav"), Some("audio/wav"))
+        );
+        assert_eq!(
+            sniff_container_hint(&[0xFF, 0xF1, 0x50, 0x80], None, None),
+            (Some("aac"), Some("audio/aac"))
+        );
+        assert_eq!(
+            sniff_container_hint(&[0x00, 0x01, 0x02, 0x03], Some("audio/mp4; codecs=\"mp4a.40.2\""), None),
+            (Some("m4a"), Some("audio/mp4"))
+        );
+    }
+
+    fn spawn_test_http_audio_server(
+        payload: Vec<u8>,
+        content_type: &'static str,
+        support_ranges: bool,
+    ) -> (std::net::SocketAddr, std::sync::Arc<std::sync::atomic::AtomicBool>, std::thread::JoinHandle<()>) {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+        listener.set_nonblocking(true).ok();
+        let addr = listener.local_addr().unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_srv = stop.clone();
+
+        let handle = std::thread::spawn(move || {
+            while !stop_srv.load(Ordering::Acquire) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(500)));
+                        let mut req_buf = [0u8; 4096];
+                        let n = stream.read(&mut req_buf).unwrap_or(0);
+                        let req_text = String::from_utf8_lossy(&req_buf[..n]).to_string();
+
+                        let range_hdr = req_text.lines().find_map(|line| {
+                            let lower = line.to_ascii_lowercase();
+                            if lower.starts_with("range:") {
+                                line.split_once(':').map(|(_, v)| v.trim().to_string())
+                            } else {
+                                None
+                            }
+                        });
+
+                        if support_ranges {
+                            if let Some(r) = range_hdr.and_then(|v| v.strip_prefix("bytes=").map(|s| s.to_string())) {
+                                let (s_str, e_str) = r.split_once('-').unwrap_or(("0", ""));
+                                let start: usize = s_str.parse().unwrap_or(0);
+                                let total = payload.len();
+                                if start >= total {
+                                    let hdr = format!(
+                                        "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{total}\r\nConnection: close\r\n\r\n"
+                                    );
+                                    let _ = stream.write_all(hdr.as_bytes());
+                                    continue;
+                                }
+                                let end = e_str
+                                    .parse::<usize>()
+                                    .unwrap_or(total - 1)
+                                    .min(total - 1);
+                                let slice = &payload[start..=end];
+                                let hdr = format!(
+                                    "HTTP/1.1 206 Partial Content\r\nContent-Type: {content_type}\r\nContent-Range: bytes {start}-{end}/{total}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n",
+                                    slice.len()
+                                );
+                                let _ = stream.write_all(hdr.as_bytes());
+                                let _ = stream.write_all(slice);
+                                continue;
+                            }
+                        }
+
+                        // 200 OK chunked/progressive fallback (no Content-Range!)
+                        let hdr = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            payload.len()
+                        );
+                        let _ = stream.write_all(hdr.as_bytes());
+                        let _ = stream.write_all(&payload);
+                    }
+                    Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        (addr, stop, handle)
+    }
+
+    fn build_pcm_wav_bytes(sample_rate: u32, frames: usize) -> Vec<u8> {
+        let data_bytes = (frames * 4) as u32;
+        let riff_size = 36 + data_bytes;
+        let mut out = Vec::with_capacity(44 + data_bytes as usize);
+        out.extend_from_slice(b"RIFF");
+        out.extend_from_slice(&riff_size.to_le_bytes());
+        out.extend_from_slice(b"WAVEfmt ");
+        out.extend_from_slice(&16u32.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        out.extend_from_slice(&2u16.to_le_bytes()); // Stereo
+        out.extend_from_slice(&sample_rate.to_le_bytes());
+        out.extend_from_slice(&(sample_rate * 4).to_le_bytes());
+        out.extend_from_slice(&4u16.to_le_bytes());
+        out.extend_from_slice(&16u16.to_le_bytes());
+        out.extend_from_slice(b"data");
+        out.extend_from_slice(&data_bytes.to_le_bytes());
+        for i in 0..frames {
+            let v = ((2.0 * std::f32::consts::PI * 440.0 * i as f32 / sample_rate as f32).sin() * 12000.0) as i16;
+            out.extend_from_slice(&v.to_le_bytes());
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        out
+    }
+
+    #[test]
+    fn http_range_and_progressive_streams_decode_and_seek_without_extension() {
+        let wav_bytes = build_pcm_wav_bytes(48_000, 48_000); // 1 second stereo WAV (~192KB)
+
+        // 1. Byte-range 206 server with auth header & extensionless `/stream` URL
+        let (addr_range, stop_range, h_range) =
+            spawn_test_http_audio_server(wav_bytes.clone(), "audio/wav", true);
+        let url_range = format!("http://{addr_range}/stream?token=abc");
+        let src_range = crate::sabr::HttpRangeMediaSource::from_http(
+            &url_range,
+            vec![("X-WaveForm-Proxy-Token".into(), "secret".into())],
+            None,
+            1000,
+            None,
+        );
+        let mut dec = StreamingDecoder::open_http_source(src_range, None, Some(&url_range), Some(1000))
+            .expect("decode 206 HTTP WAV without extension");
+        assert_eq!(dec.info().sample_rate, 48_000);
+        let landed = dec.seek_ms(400).expect("seek HTTP range stream");
+        assert!(landed <= 500, "unexpected landed seek position {landed}ms");
+        let mut buf = Vec::new();
+        let got = dec.decode_next_stereo(&mut buf).expect("decode post-seek packet");
+        assert!(got && !buf.is_empty());
+        // Seek back to 0 to confirm header chunk 0 remained cached & seekable
+        assert_eq!(dec.seek_ms(0).expect("back-seek to 0ms"), 0);
+        stop_range.store(true, std::sync::atomic::Ordering::Release);
+        let _ = h_range.join();
+
+        // 2. 200 OK progressive server ignoring Range headers
+        let (addr_prog, stop_prog, h_prog) =
+            spawn_test_http_audio_server(wav_bytes, "application/octet-stream", false);
+        let url_prog = format!("http://{addr_prog}/live");
+        let src_prog = crate::sabr::HttpRangeMediaSource::from_http(
+            &url_prog,
+            Vec::new(),
+            None,
+            1000,
+            None,
+        );
+        let mut dec_prog = StreamingDecoder::open_http_source(src_prog, None, Some(&url_prog), Some(1000))
+            .expect("decode 200 OK progressive WAV via magic-byte sniffing");
+        let mut prog_pcm = Vec::new();
+        while dec_prog.decode_next_stereo(&mut prog_pcm).expect("decode progressive") {}
+        assert!(prog_pcm.len() > 40_000 * 2, "expected ~48k decoded frames, got {}", prog_pcm.len() / 2);
+        stop_prog.store(true, std::sync::atomic::Ordering::Release);
+        let _ = h_prog.join();
     }
 }

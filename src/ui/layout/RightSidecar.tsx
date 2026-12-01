@@ -26,7 +26,9 @@ import { useLibraryStore } from '../../state/libraryStore';
 import { useLyricsStore } from '../../state/lyricsStore';
 import { useNavigationStore } from '../../state/navigationStore';
 import { useSettingsStore } from '../../state/settingsStore';
+import { LYRICS_DISPLAY_TIERS, type LyricsDisplayTier } from '../../models/Settings';
 import { useThemeStore } from '../theme/Theme';
+import { useDitheredArtwork } from '../../utils/halftoneDither';
 import { SyllableLyricsEngine } from '../player/SyllableLyricsEngine';
 import { MixWaveformPill } from '../player/MixWaveformPill';
 import type { Song } from '../../models/Song';
@@ -105,8 +107,13 @@ export const RightSidecar: React.FC<RightSidecarProps> = memo(({
   const seek = usePlayerStore((s) => s.seek);
   const autoMixStatus = usePlayerStore((s) => s.autoMixStatus);
   const automixEnabled = useSettingsStore((s) => s.settings['playback.automixEnabled']);
+  const ditherCoverArt = useSettingsStore((s) => Boolean(s.settings['appearance.ditherCoverArt']));
+  const lyricsDisplayTier = useSettingsStore(
+    (s) => (s.settings['lyrics.displayTier'] as LyricsDisplayTier | undefined) || 'synced'
+  );
   const updateSettings = useSettingsStore((s) => s.updateSettings);
   const artworkPalette = useThemeStore((s) => s.artworkPalette);
+  const surfaceMode = useThemeStore((s) => s.surfaceMode);
 
   const activeTrack =
     storeTrack ||
@@ -166,6 +173,7 @@ export const RightSidecar: React.FC<RightSidecarProps> = memo(({
   };
 
   const currentPlaying = currentSong || activeTrack;
+  const displayPlayingArtwork = useDitheredArtwork(currentPlaying?.thumbnailUrl, ditherCoverArt);
 
   const handleSaveQueueAsPlaylist = async () => {
     const queueSongs: Song[] = [];
@@ -307,7 +315,10 @@ export const RightSidecar: React.FC<RightSidecarProps> = memo(({
         className={`${isOpen ? 'w-[360px]' : 'w-0 pointer-events-none'} h-full flex flex-col backdrop-blur-2xl border-l border-[var(--glass-border-subtle)] text-[var(--color-primary)] select-none z-20 will-change-transform transition-transform duration-[240ms] ease-[cubic-bezier(0.22,1,0.36,1)]`}
         style={{
           transform: isOpen ? 'translate3d(0, 0, 0)' : 'translate3d(100%, 0, 0)',
-          background: `linear-gradient(180deg, ${artworkPalette?.playerTint || 'rgba(16,16,20,0.78)'} 0%, rgba(16,16,20,0.85) 100%)`,
+          background:
+            surfaceMode === 'analogue'
+              ? 'var(--color-surface)'
+              : `linear-gradient(180deg, ${artworkPalette?.playerTint || 'rgba(16,16,20,0.78)'} 0%, rgba(16,16,20,0.85) 100%)`,
         }}
       >
         {/* Header: Segmented Control & Close Button */}
@@ -350,15 +361,61 @@ export const RightSidecar: React.FC<RightSidecarProps> = memo(({
         {/* Tab 1: Syllable Synced Lyrics Engine */}
         {activeTab === 'lyrics' && (
           <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
+            <div className="flex items-center justify-between px-4 py-1.5 border-b border-[var(--glass-border-subtle)] shrink-0">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--color-on-surface-variant)]">
+                Lyrics Display
+              </span>
+              <div
+                role="group"
+                aria-label="Lyrics display tier"
+                data-testid="sidecar-lyrics-tier-toggle"
+                className="inline-flex items-center rounded-lg bg-[var(--color-surface-variant)] border border-[var(--color-outline)] p-0.5 text-[10px]"
+              >
+                {LYRICS_DISPLAY_TIERS.map((tier) => {
+                  const selected = lyricsDisplayTier === tier;
+                  return (
+                    <button
+                      key={tier}
+                      type="button"
+                      onClick={() => void updateSettings({ 'lyrics.displayTier': tier })}
+                      className={`px-2 py-0.5 rounded-md font-semibold capitalize transition-colors cursor-pointer ${
+                        selected
+                          ? 'bg-[var(--color-accent)] text-[var(--color-accent-contrast,white)]'
+                          : 'text-[var(--color-on-surface-variant)] hover:text-[var(--color-primary)]'
+                      }`}
+                    >
+                      {tier}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
             <div className="flex-1 overflow-hidden">
-              <SyllableLyricsEngine
-                lyricsData={lyricsData}
-                isActive={isOpen && activeTab === 'lyrics'}
-                onSeek={seek}
-                fontSize={18}
-                isLoading={isLoading}
-                className="h-full"
-              />
+              {lyricsDisplayTier === 'none' ? (
+                <div className="h-full flex flex-col items-center justify-center p-6 text-center space-y-2">
+                  <AlignLeft size={24} className="text-[var(--color-on-surface-variant)] opacity-50" />
+                  <p className="text-xs font-medium text-[var(--color-on-surface-variant)]">
+                    Lyrics hidden (None)
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void updateSettings({ 'lyrics.displayTier': 'synced' })}
+                    className="px-3 py-1 rounded-lg bg-[var(--color-accent)] text-[var(--color-accent-contrast,white)] text-xs font-semibold cursor-pointer"
+                  >
+                    Show Synced Lyrics
+                  </button>
+                </div>
+              ) : (
+                <SyllableLyricsEngine
+                  lyricsData={lyricsData}
+                  isActive={isOpen && activeTab === 'lyrics'}
+                  onSeek={seek}
+                  fontSize={18}
+                  isLoading={isLoading}
+                  forcePlainMode={lyricsDisplayTier === 'plain'}
+                  className="h-full"
+                />
+              )}
             </div>
             {lyricsData?.provider && (
               <div
@@ -471,7 +528,7 @@ export const RightSidecar: React.FC<RightSidecarProps> = memo(({
             {currentPlaying && (
               <div className="flex items-center gap-3 p-2.5 rounded-xl bg-white/[0.06] border border-[var(--color-accent)]/30">
                 <div className="w-10 h-10 rounded-lg overflow-hidden bg-neutral-900 shrink-0">
-                  {renderCoverArt(currentPlaying.thumbnailUrl, 16)}
+                  {renderCoverArt(displayPlayingArtwork, 16)}
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="text-xs font-bold text-[var(--color-accent)] truncate">

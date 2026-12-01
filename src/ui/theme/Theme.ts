@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { AppSettings } from '../../models/Settings';
+import type { AppSettings, PalettePresetId, SurfaceMode } from '../../models/Settings';
 import { extractPaletteFromArtworkUrl, rgbToHex } from '../../lyricVisualizer/core/oklchPalette';
 
 export type ThemeMode = 'dark' | 'light';
@@ -57,6 +57,360 @@ export const LightThemeTokens: ColorTokens = {
   glassBorder: 'rgba(255, 255, 255, 0.72)',
   glassPlayer: 'rgba(245, 245, 250, 0.68)',
 };
+
+export const AnalogueInkTokens: ColorTokens = {
+  background: '#111110',
+  surface: '#171715',
+  surfaceVariant: '#20201D',
+  outline: 'rgba(232, 228, 220, 0.13)',
+  onSurfaceVariant: '#9D978C',
+  primary: '#E8E4DC',
+  onPrimary: '#111110',
+  accent: '#FA2D48',
+  textPrimary: '#E8E4DC',
+  textSecondary: '#9D978C',
+  textTertiary: '#6E6960',
+  scrimAmbient: 'rgba(17, 17, 16, 0.0)',
+  glassBg: '#171715',
+  glassBorder: 'rgba(232, 228, 220, 0.13)',
+  glassPlayer: '#171715',
+};
+
+export const AnaloguePulpTokens: ColorTokens = {
+  background: '#F2EDE3',
+  surface: '#EAE3D5',
+  surfaceVariant: '#E1D9C8',
+  outline: 'rgba(23, 22, 20, 0.15)',
+  onSurfaceVariant: '#5C5850',
+  primary: '#171614',
+  onPrimary: '#F2EDE3',
+  accent: '#B01830',
+  textPrimary: '#171614',
+  textSecondary: '#5C5850',
+  textTertiary: '#827C71',
+  scrimAmbient: 'rgba(242, 237, 227, 0.0)',
+  glassBg: '#EAE3D5',
+  glassBorder: 'rgba(23, 22, 20, 0.15)',
+  glassPlayer: '#EAE3D5',
+};
+
+export interface HalftonePaletteDefinition {
+  id: PalettePresetId;
+  label: string;
+  description: string;
+  dark: ColorTokens;
+  light: ColorTokens;
+}
+
+export const HALFTONE_PALETTES: Record<PalettePresetId, HalftonePaletteDefinition> = {
+  default: {
+    id: 'default',
+    label: 'WaveForm Default',
+    description: 'Signature crimson glass or Ink & Pulp press defaults',
+    dark: DarkThemeTokens,
+    light: LightThemeTokens,
+  },
+  catppuccin: {
+    id: 'catppuccin',
+    label: 'Catppuccin',
+    description: 'Mocha dark & Latte paper with warm pastel mauve accent',
+    dark: {
+      background: '#1E1E2E',
+      surface: '#242436',
+      surfaceVariant: '#313244',
+      outline: 'rgba(205, 214, 244, 0.16)',
+      onSurfaceVariant: '#A6ADC8',
+      primary: '#CDD6F4',
+      onPrimary: '#11111B',
+      accent: '#CBA6F7',
+      textPrimary: '#CDD6F4',
+      textSecondary: '#A6ADC8',
+      textTertiary: '#9399B2',
+      scrimAmbient: 'rgba(17, 17, 27, 0.42)',
+      glassBg: 'rgba(30, 30, 46, 0.72)',
+      glassBorder: 'rgba(205, 214, 244, 0.15)',
+      glassPlayer: 'rgba(36, 36, 54, 0.84)',
+    },
+    light: {
+      background: '#EFF1F5',
+      surface: '#E6E9EF',
+      surfaceVariant: '#DCE0E8',
+      outline: 'rgba(76, 79, 105, 0.18)',
+      onSurfaceVariant: '#5C5F77',
+      primary: '#4C4F69',
+      onPrimary: '#EFF1F5',
+      accent: '#782BE0',
+      textPrimary: '#4C4F69',
+      textSecondary: '#5C5F77',
+      textTertiary: '#6C6F85',
+      scrimAmbient: 'rgba(239, 241, 245, 0.65)',
+      glassBg: 'rgba(230, 233, 239, 0.82)',
+      glassBorder: 'rgba(76, 79, 105, 0.16)',
+      glassPlayer: 'rgba(230, 233, 239, 0.88)',
+    },
+  },
+  nord: {
+    id: 'nord',
+    label: 'Nord',
+    description: 'Arctic slate and polar snow storm with frost blue accent',
+    dark: {
+      background: '#2E3440',
+      surface: '#3B4252',
+      surfaceVariant: '#434C5E',
+      outline: 'rgba(236, 239, 244, 0.15)',
+      onSurfaceVariant: '#D8DEE9',
+      primary: '#ECEFF4',
+      onPrimary: '#242933',
+      accent: '#88C0D0',
+      textPrimary: '#ECEFF4',
+      textSecondary: '#D8DEE9',
+      textTertiary: '#A3B0C5',
+      scrimAmbient: 'rgba(36, 41, 51, 0.44)',
+      glassBg: 'rgba(46, 52, 64, 0.76)',
+      glassBorder: 'rgba(236, 239, 244, 0.14)',
+      glassPlayer: 'rgba(59, 66, 82, 0.85)',
+    },
+    light: {
+      background: '#ECEFF4',
+      surface: '#E5E9F0',
+      surfaceVariant: '#D8DEE9',
+      outline: 'rgba(46, 52, 64, 0.18)',
+      onSurfaceVariant: '#434C5E',
+      primary: '#2E3440',
+      onPrimary: '#ECEFF4',
+      accent: '#2B5B84',
+      textPrimary: '#2E3440',
+      textSecondary: '#434C5E',
+      textTertiary: '#4C566A',
+      scrimAmbient: 'rgba(236, 239, 244, 0.68)',
+      glassBg: 'rgba(229, 233, 240, 0.82)',
+      glassBorder: 'rgba(46, 52, 64, 0.16)',
+      glassPlayer: 'rgba(229, 233, 240, 0.88)',
+    },
+  },
+  gruvbox: {
+    id: 'gruvbox',
+    label: 'Gruvbox',
+    description: 'Retro warm dark press & creamy parchment with terracotta orange',
+    dark: {
+      background: '#1D2021',
+      surface: '#282828',
+      surfaceVariant: '#32302F',
+      outline: 'rgba(235, 219, 178, 0.16)',
+      onSurfaceVariant: '#D5C4A1',
+      primary: '#EBDBB2',
+      onPrimary: '#1D2021',
+      accent: '#FE8019',
+      textPrimary: '#EBDBB2',
+      textSecondary: '#D5C4A1',
+      textTertiary: '#A89984',
+      scrimAmbient: 'rgba(29, 32, 33, 0.46)',
+      glassBg: 'rgba(40, 40, 40, 0.78)',
+      glassBorder: 'rgba(235, 219, 178, 0.15)',
+      glassPlayer: 'rgba(50, 48, 47, 0.86)',
+    },
+    light: {
+      background: '#FBF1C7',
+      surface: '#F2E5BC',
+      surfaceVariant: '#EBDBB2',
+      outline: 'rgba(40, 40, 40, 0.18)',
+      onSurfaceVariant: '#3C3836',
+      primary: '#282828',
+      onPrimary: '#FBF1C7',
+      accent: '#AF3A03',
+      textPrimary: '#282828',
+      textSecondary: '#3C3836',
+      textTertiary: '#504945',
+      scrimAmbient: 'rgba(251, 241, 199, 0.68)',
+      glassBg: 'rgba(242, 229, 188, 0.84)',
+      glassBorder: 'rgba(40, 40, 40, 0.16)',
+      glassPlayer: 'rgba(242, 229, 188, 0.90)',
+    },
+  },
+  'rose-pine': {
+    id: 'rose-pine',
+    label: 'Rose Pine',
+    description: 'Soho plum night & linen dawn with rose gold ink accent',
+    dark: {
+      background: '#191724',
+      surface: '#1F1D2E',
+      surfaceVariant: '#26233A',
+      outline: 'rgba(224, 222, 244, 0.15)',
+      onSurfaceVariant: '#C4BFC9',
+      primary: '#E0DEF4',
+      onPrimary: '#191724',
+      accent: '#EB6F92',
+      textPrimary: '#E0DEF4',
+      textSecondary: '#C4BFC9',
+      textTertiary: '#908CAA',
+      scrimAmbient: 'rgba(25, 23, 36, 0.46)',
+      glassBg: 'rgba(31, 29, 46, 0.76)',
+      glassBorder: 'rgba(224, 222, 244, 0.14)',
+      glassPlayer: 'rgba(38, 35, 58, 0.86)',
+    },
+    light: {
+      background: '#FAF4ED',
+      surface: '#F2E9E1',
+      surfaceVariant: '#E9DFD6',
+      outline: 'rgba(87, 82, 121, 0.18)',
+      onSurfaceVariant: '#575279',
+      primary: '#464166',
+      onPrimary: '#FAF4ED',
+      accent: '#9E3E5A',
+      textPrimary: '#464166',
+      textSecondary: '#575279',
+      textTertiary: '#6E698B',
+      scrimAmbient: 'rgba(250, 244, 237, 0.68)',
+      glassBg: 'rgba(242, 233, 225, 0.84)',
+      glassBorder: 'rgba(87, 82, 121, 0.16)',
+      glassPlayer: 'rgba(242, 233, 225, 0.90)',
+    },
+  },
+  'tokyo-night': {
+    id: 'tokyo-night',
+    label: 'Tokyo Night',
+    description: 'Midnight indigo & cool silver day with electric cobalt accent',
+    dark: {
+      background: '#1A1B26',
+      surface: '#24283B',
+      surfaceVariant: '#292E42',
+      outline: 'rgba(192, 202, 245, 0.16)',
+      onSurfaceVariant: '#A9B1D6',
+      primary: '#C0CAF5',
+      onPrimary: '#16161E',
+      accent: '#7AA2F7',
+      textPrimary: '#C0CAF5',
+      textSecondary: '#A9B1D6',
+      textTertiary: '#8E97C2',
+      scrimAmbient: 'rgba(22, 22, 30, 0.46)',
+      glassBg: 'rgba(36, 40, 59, 0.76)',
+      glassBorder: 'rgba(192, 202, 245, 0.14)',
+      glassPlayer: 'rgba(41, 46, 66, 0.86)',
+    },
+    light: {
+      background: '#E1E2E7',
+      surface: '#D5D6DB',
+      surfaceVariant: '#C8CAD1',
+      outline: 'rgba(46, 52, 79, 0.18)',
+      onSurfaceVariant: '#3E4566',
+      primary: '#2E344F',
+      onPrimary: '#E1E2E7',
+      accent: '#2959AA',
+      textPrimary: '#2E344F',
+      textSecondary: '#3E4566',
+      textTertiary: '#4D5578',
+      scrimAmbient: 'rgba(225, 226, 231, 0.68)',
+      glassBg: 'rgba(213, 214, 219, 0.84)',
+      glassBorder: 'rgba(46, 52, 79, 0.16)',
+      glassPlayer: 'rgba(213, 214, 219, 0.90)',
+    },
+  },
+  dracula: {
+    id: 'dracula',
+    label: 'Dracula',
+    description: 'Vampire graphite & warm Alucard paper with ultraviolet accent',
+    dark: {
+      background: '#21222C',
+      surface: '#282A36',
+      surfaceVariant: '#343746',
+      outline: 'rgba(248, 248, 242, 0.15)',
+      onSurfaceVariant: '#D6D8E8',
+      primary: '#F8F8F2',
+      onPrimary: '#21222C',
+      accent: '#BD93F9',
+      textPrimary: '#F8F8F2',
+      textSecondary: '#D6D8E8',
+      textTertiary: '#9EA8C7',
+      scrimAmbient: 'rgba(33, 34, 44, 0.46)',
+      glassBg: 'rgba(40, 42, 54, 0.78)',
+      glassBorder: 'rgba(248, 248, 242, 0.14)',
+      glassPlayer: 'rgba(52, 55, 70, 0.86)',
+    },
+    light: {
+      background: '#FFFBEB',
+      surface: '#F4EFE0',
+      surfaceVariant: '#E9E3D0',
+      outline: 'rgba(31, 31, 31, 0.18)',
+      onSurfaceVariant: '#46443F',
+      primary: '#1F1F1F',
+      onPrimary: '#FFFBEB',
+      accent: '#644AC9',
+      textPrimary: '#1F1F1F',
+      textSecondary: '#46443F',
+      textTertiary: '#635F56',
+      scrimAmbient: 'rgba(255, 251, 235, 0.68)',
+      glassBg: 'rgba(244, 239, 224, 0.84)',
+      glassBorder: 'rgba(31, 31, 31, 0.16)',
+      glassPlayer: 'rgba(244, 239, 224, 0.90)',
+    },
+  },
+};
+
+export const HALFTONE_PALETTE_LIST: HalftonePaletteDefinition[] = [
+  HALFTONE_PALETTES.default,
+  HALFTONE_PALETTES.catppuccin,
+  HALFTONE_PALETTES.nord,
+  HALFTONE_PALETTES.gruvbox,
+  HALFTONE_PALETTES['rose-pine'],
+  HALFTONE_PALETTES['tokyo-night'],
+  HALFTONE_PALETTES.dracula,
+];
+
+function relativeLuminanceRgb(r: number, g: number, b: number): number {
+  const chan = (v: number) => {
+    const s = Math.max(0, Math.min(255, v)) / 255;
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  };
+  return 0.2126 * chan(r) + 0.7152 * chan(g) + 0.0722 * chan(b);
+}
+
+/**
+ * Computes WCAG 2.1 contrast ratio between two hex/rgb colors.
+ */
+export function contrastRatioHex(colorA: string, colorB: string): number {
+  const a = parseColorToRgbTuple(colorA);
+  const b = parseColorToRgbTuple(colorB);
+  if (!a || !b) return 1;
+  const la = relativeLuminanceRgb(a[0], a[1], a[2]);
+  const lb = relativeLuminanceRgb(b[0], b[1], b[2]);
+  const hi = Math.max(la, lb);
+  const lo = Math.min(la, lb);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+/**
+ * Selects high-contrast ink (light vs dark) for a given solid background color.
+ */
+export function pickContrastInk(
+  bgHex: string,
+  lightHex = '#FFFFFF',
+  darkHex = '#111110'
+): string {
+  return contrastRatioHex(bgHex, lightHex) >= contrastRatioHex(bgHex, darkHex) ? lightHex : darkHex;
+}
+
+export function resolveEffectiveThemeTokens(
+  mode: ThemeMode,
+  surfaceMode: SurfaceMode = 'glass',
+  palettePreset: PalettePresetId = 'default'
+): ColorTokens {
+  if (palettePreset !== 'default' && palettePreset in HALFTONE_PALETTES) {
+    const pal = mode === 'light' ? HALFTONE_PALETTES[palettePreset].light : HALFTONE_PALETTES[palettePreset].dark;
+    if (surfaceMode === 'analogue') {
+      return {
+        ...pal,
+        scrimAmbient: 'transparent',
+        glassBg: pal.surface,
+        glassPlayer: pal.surface,
+      };
+    }
+    return pal;
+  }
+  if (surfaceMode === 'analogue') {
+    return mode === 'light' ? AnaloguePulpTokens : AnalogueInkTokens;
+  }
+  return mode === 'light' ? LightThemeTokens : DarkThemeTokens;
+}
 
 export interface ArtworkPalette {
   dominantHue: number;
@@ -326,6 +680,11 @@ export async function extractArtworkPaletteFromUrl(
 
 interface ThemeState {
   mode: ThemeMode;
+  isDark: boolean;
+  surfaceMode: SurfaceMode;
+  palettePreset: PalettePresetId;
+  accentColorMode: 'custom' | 'dynamic';
+  customAccent: string;
   tokens: ColorTokens;
   artworkPalette: ArtworkPalette | null;
   setMode: (mode: ThemeMode) => void;
@@ -337,6 +696,8 @@ let activeThemeSettings: Partial<AppSettings> = {
   'appearance.themeMode': 'dark',
   'appearance.accentColor': '#FA2D48',
   'appearance.accentColorMode': 'custom',
+  'appearance.surfaceMode': 'glass',
+  'appearance.palettePreset': 'default',
 };
 let attachedWindow: unknown = null;
 
@@ -350,16 +711,112 @@ function resolveEffectiveMode(modeSetting?: 'dark' | 'light' | 'system'): ThemeM
 
 function applyAccentTokensToRoot(
   accentColor: string,
-  isLightMode: boolean
+  isLightMode: boolean,
+  paletteBg?: string
 ): void {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
   const { accent, hover, subtle, pillActive } = ensureReadableAccent(accentColor, isLightMode);
+  const accentHex = cssColorToHex(accent, paletteBg ? '#FA2D48' : '#FA2D48');
+  const contrastInk = pickContrastInk(accentHex);
   root.style.setProperty('--color-accent', accent);
   root.style.setProperty('--am-brand-pink', accent);
   root.style.setProperty('--color-accent-hover', hover);
   root.style.setProperty('--color-accent-subtle', subtle);
   root.style.setProperty('--glass-pill-active', pillActive);
+  root.style.setProperty('--color-accent-contrast', contrastInk);
+}
+
+const SURFACE_OVERRIDE_VARS = [
+  '--color-bg',
+  '--color-surface',
+  '--color-surface-variant',
+  '--color-outline',
+  '--color-on-surface-variant',
+  '--color-text-primary',
+  '--color-text-secondary',
+  '--color-text-tertiary',
+  '--color-text-muted',
+  '--color-primary',
+  '--color-on-primary',
+  '--color-scrim-ambient',
+  '--glass-bg',
+  '--glass-bg-elevated',
+  '--glass-border',
+  '--glass-border-subtle',
+  '--glass-player',
+  '--sidebar-bg',
+  '--sidebar-border',
+  '--sidebar-item-active',
+  '--sidebar-item-hover',
+  '--am-acrylic-sidebar',
+  '--liquid-acrylic-fill',
+  '--liquid-acrylic-border',
+  '--liquid-acrylic-hover-fill',
+  '--liquid-acrylic-hover-border',
+  '--glass-pill-fill',
+  '--glass-pill-border',
+] as const;
+
+function applySurfaceAndPaletteTokensToRoot(
+  root: HTMLElement,
+  mode: ThemeMode,
+  surfaceMode: SurfaceMode,
+  palettePreset: PalettePresetId,
+  tokens: ColorTokens
+): void {
+  const isLight = mode === 'light';
+  if (typeof root.setAttribute === 'function') {
+    root.setAttribute('data-surface-mode', surfaceMode);
+    root.setAttribute('data-palette', palettePreset);
+  }
+  if (surfaceMode === 'analogue') {
+    root.classList.add('surface-analogue');
+  } else {
+    root.classList.remove('surface-analogue');
+  }
+
+  // Signature Glass + Default keeps stock index.css :root/.light tokens 100% untouched.
+  if (surfaceMode === 'glass' && palettePreset === 'default') {
+    if (typeof root.style?.removeProperty === 'function') {
+      for (const cssVar of SURFACE_OVERRIDE_VARS) {
+        root.style.removeProperty(cssVar);
+      }
+    }
+    return;
+  }
+
+  root.style.setProperty('--color-bg', tokens.background);
+  root.style.setProperty('--color-surface', tokens.surface);
+  root.style.setProperty('--color-surface-variant', tokens.surfaceVariant);
+  root.style.setProperty('--color-outline', tokens.outline);
+  root.style.setProperty('--color-on-surface-variant', tokens.onSurfaceVariant);
+  root.style.setProperty('--color-text-primary', tokens.textPrimary);
+  root.style.setProperty('--color-text-secondary', tokens.textSecondary);
+  root.style.setProperty('--color-text-tertiary', tokens.textTertiary);
+  root.style.setProperty('--color-text-muted', tokens.textTertiary);
+  root.style.setProperty('--color-primary', tokens.primary);
+  root.style.setProperty('--color-on-primary', tokens.onPrimary);
+  root.style.setProperty('--color-scrim-ambient', tokens.scrimAmbient);
+  root.style.setProperty('--glass-bg', tokens.glassBg);
+  root.style.setProperty('--glass-bg-elevated', tokens.surfaceVariant);
+  root.style.setProperty('--glass-border', tokens.glassBorder);
+  root.style.setProperty('--glass-border-subtle', tokens.outline);
+  root.style.setProperty('--glass-player', tokens.glassPlayer);
+  root.style.setProperty('--sidebar-bg', surfaceMode === 'analogue' ? tokens.surface : tokens.glassBg);
+  root.style.setProperty('--sidebar-border', tokens.outline);
+  root.style.setProperty('--am-acrylic-sidebar', surfaceMode === 'analogue' ? tokens.surface : tokens.glassBg);
+
+  const hoverInk = isLight ? 'rgba(23, 22, 20, 0.06)' : 'rgba(232, 228, 220, 0.07)';
+  const activeInk = isLight ? 'rgba(23, 22, 20, 0.11)' : 'rgba(232, 228, 220, 0.13)';
+  root.style.setProperty('--sidebar-item-hover', hoverInk);
+  root.style.setProperty('--sidebar-item-active', activeInk);
+  root.style.setProperty('--liquid-acrylic-fill', surfaceMode === 'analogue' ? tokens.surface : hoverInk);
+  root.style.setProperty('--liquid-acrylic-border', tokens.outline);
+  root.style.setProperty('--liquid-acrylic-hover-fill', tokens.surfaceVariant);
+  root.style.setProperty('--liquid-acrylic-hover-border', tokens.glassBorder);
+  root.style.setProperty('--glass-pill-fill', surfaceMode === 'analogue' ? tokens.surfaceVariant : hoverInk);
+  root.style.setProperty('--glass-pill-border', tokens.glassBorder);
 }
 
 /**
@@ -372,6 +829,33 @@ export function applyThemeSettings(
   activeThemeSettings = { ...activeThemeSettings, ...settings };
   const resolvedMode = resolveEffectiveMode(activeThemeSettings['appearance.themeMode']);
   const isLightMode = resolvedMode === 'light';
+  const surfaceMode: SurfaceMode =
+    activeThemeSettings['appearance.surfaceMode'] === 'analogue' ? 'analogue' : 'glass';
+  const palettePreset: PalettePresetId =
+    (activeThemeSettings['appearance.palettePreset'] as PalettePresetId) &&
+    (activeThemeSettings['appearance.palettePreset'] as PalettePresetId) in HALFTONE_PALETTES
+      ? (activeThemeSettings['appearance.palettePreset'] as PalettePresetId)
+      : 'default';
+  const effectiveTokens = resolveEffectiveThemeTokens(resolvedMode, surfaceMode, palettePreset);
+  const accentColorMode: 'custom' | 'dynamic' =
+    activeThemeSettings['appearance.accentColorMode'] === 'dynamic' ||
+    activeThemeSettings['appearance.accentColor'] === 'dynamic'
+      ? 'dynamic'
+      : 'custom';
+  const customAccentRaw =
+    activeThemeSettings['appearance.accentColor'] &&
+    activeThemeSettings['appearance.accentColor'] !== 'dynamic'
+      ? String(activeThemeSettings['appearance.accentColor'])
+      : '#FA2D48';
+
+  const palette = paletteOverride !== undefined ? paletteOverride : useThemeStore.getState().artworkPalette;
+  const rawAccent =
+    accentColorMode === 'dynamic' && palette?.vibrantAccent
+      ? palette.vibrantAccent
+      : palettePreset !== 'default' &&
+          customAccentRaw.toUpperCase() === '#FA2D48'
+        ? effectiveTokens.accent
+        : customAccentRaw;
 
   if (typeof document !== 'undefined') {
     const root = document.documentElement;
@@ -404,26 +888,19 @@ export function applyThemeSettings(
       );
     }
 
-    const palette = paletteOverride !== undefined ? paletteOverride : useThemeStore.getState().artworkPalette;
-    const isDynamic =
-      activeThemeSettings['appearance.accentColorMode'] === 'dynamic' ||
-      activeThemeSettings['appearance.accentColor'] === 'dynamic';
-    const rawAccent =
-      isDynamic && palette?.vibrantAccent
-        ? palette.vibrantAccent
-        : activeThemeSettings['appearance.accentColor'] && activeThemeSettings['appearance.accentColor'] !== 'dynamic'
-          ? activeThemeSettings['appearance.accentColor']
-          : '#FA2D48';
-
-    applyAccentTokensToRoot(rawAccent, isLightMode);
+    applySurfaceAndPaletteTokensToRoot(root, resolvedMode, surfaceMode, palettePreset, effectiveTokens);
+    applyAccentTokensToRoot(rawAccent, isLightMode, effectiveTokens.background);
   }
 
-  if (useThemeStore.getState().mode !== resolvedMode) {
-    useThemeStore.setState({
-      mode: resolvedMode,
-      tokens: isLightMode ? LightThemeTokens : DarkThemeTokens,
-    });
-  }
+  useThemeStore.setState({
+    mode: resolvedMode,
+    isDark: !isLightMode,
+    surfaceMode,
+    palettePreset,
+    accentColorMode,
+    customAccent: rawAccent,
+    tokens: effectiveTokens,
+  });
 
   if (
     typeof window !== 'undefined' &&
@@ -445,9 +922,17 @@ export function applyThemeSettings(
 
 export const useThemeStore = create<ThemeState>((set, get) => ({
   mode: 'dark',
+  isDark: true,
+  surfaceMode: 'glass',
+  palettePreset: 'default',
+  accentColorMode: 'custom',
+  customAccent: '#FA2D48',
   tokens: DarkThemeTokens,
   artworkPalette: buildPaletteFromHue(350, 335, 0.22),
   setMode: (mode: ThemeMode) => {
+    const nextSurface = get().surfaceMode;
+    const nextPalette = get().palettePreset;
+    const tokens = resolveEffectiveThemeTokens(mode, nextSurface, nextPalette);
     if (typeof document !== 'undefined') {
       const root = document.documentElement;
       if (mode === 'light') {
@@ -457,8 +942,9 @@ export const useThemeStore = create<ThemeState>((set, get) => ({
         root.classList.remove('light');
         root.classList.add('dark');
       }
+      applySurfaceAndPaletteTokensToRoot(root, mode, nextSurface, nextPalette, tokens);
     }
-    set({ mode, tokens: mode === 'light' ? LightThemeTokens : DarkThemeTokens });
+    set({ mode, isDark: mode === 'dark', tokens });
   },
   toggleMode: () => {
     const nextMode = get().mode === 'dark' ? 'light' : 'dark';

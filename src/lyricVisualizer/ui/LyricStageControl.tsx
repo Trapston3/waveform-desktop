@@ -387,6 +387,10 @@ export const LyricStageControl: React.FC<LyricStageControlProps> = ({
       album: currentTrack.albumName || (currentTrack as any).album || '',
       year: rawYear ? String(rawYear) : undefined,
       bpm: liveBpm ?? ((currentTrack as any).bpm || undefined),
+      codecLabel:
+        (currentTrack as any).codec ||
+        (currentTrack as any).sourceQuality ||
+        (currentTrack.isLocal ? 'LOCAL' : 'STREAM'),
     };
   }, [config.sandboxEnabled, currentTrack, liveBpm]);
 

@@ -58,6 +58,7 @@ import {
 } from '../../lyricVisualizer/state/lyricVisualizerStore';
 import { MlAudioService } from '../../services/MlAudioService';
 import { usePlayerStore } from '../../state/playerStore';
+import { useSettingsStore } from '../../state/settingsStore';
 
 export interface VisualizerContextMenuProps {
   isOpen: boolean;
@@ -165,6 +166,9 @@ export const VisualizerContextMenu: React.FC<VisualizerContextMenuProps> = ({
   const currentAutoSyncOffsetMs = useLyricVisualizerStore((s) => s.currentAutoSyncOffsetMs);
   const activeLyrics = useLyricVisualizerStore((s) => s.activeLyrics);
   const activeTrack = useLyricVisualizerStore((s) => s.activeTrack);
+  const surfaceMode = useSettingsStore((s) => s.settings['appearance.surfaceMode'] || 'glass');
+  const ditherCoverArt = useSettingsStore((s) => Boolean(s.settings['appearance.ditherCoverArt']));
+  const updateSettings = useSettingsStore((s) => s.updateSettings);
 
   const setNowPlayingLyricsMode = useLyricVisualizerStore((s) => s.setNowPlayingLyricsMode);
   const setStyleId = useLyricVisualizerStore((s) => s.setStyleId);
@@ -1279,6 +1283,43 @@ export const VisualizerContextMenu: React.FC<VisualizerContextMenuProps> = ({
           <Film size={14} className="text-pink-300" />
           <span>Export Lyric Clip...</span>
         </span>
+      </button>
+
+      {/* Surface Mode & Dithered Cover Art quick toggles */}
+      <button
+        type="button"
+        data-testid="visualizer-toggle-surface-mode"
+        onMouseEnter={() => setActiveSubmenu('none')}
+        onClick={() =>
+          void updateSettings({
+            'appearance.surfaceMode': surfaceMode === 'analogue' ? 'glass' : 'analogue',
+          })
+        }
+        className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg hover:bg-white/10 transition-colors text-left cursor-pointer"
+      >
+        <span className="flex items-center gap-2.5">
+          <Layout size={14} className="text-white/75" />
+          <span>Halftone Analogue Surface</span>
+        </span>
+        {surfaceMode === 'analogue' && <Check size={13} className="text-cyan-400 shrink-0" />}
+      </button>
+
+      <button
+        type="button"
+        data-testid="visualizer-toggle-dither-cover-art"
+        onMouseEnter={() => setActiveSubmenu('none')}
+        onClick={() =>
+          void updateSettings({
+            'appearance.ditherCoverArt': !ditherCoverArt,
+          })
+        }
+        className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg hover:bg-white/10 transition-colors text-left cursor-pointer"
+      >
+        <span className="flex items-center gap-2.5">
+          <Disc size={14} className="text-white/75" />
+          <span>Primary-Color Dithered Art</span>
+        </span>
+        {ditherCoverArt && <Check size={13} className="text-cyan-400 shrink-0" />}
       </button>
 
       {/* Desktop Overlay toggle (nested under Lyric Engine) */}

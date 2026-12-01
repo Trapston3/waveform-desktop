@@ -10,6 +10,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import { useThemeStore } from '../theme/Theme';
 
 export interface GlassOptics {
   strength: number;      // Max displacement fraction (default: 0.14)
@@ -240,11 +241,17 @@ export const LiquidGlass: React.FC<LiquidGlassProps> = ({
   const versionRef = useRef(0);
 
   const [box, setBox] = useState({ w: 0, h: 0, r: radius || 16 });
+  const surfaceMode = useThemeStore((s) => s.surfaceMode);
+  const isAnalogue = surfaceMode === 'analogue';
 
-  // Tier B (card/pill) does NOT need live SVG displacement maps
-  const isTierA = variant === 'chrome' || variant === 'capsule';
+  // Tier B (card/pill) and Halftone Analogue mode do NOT use live SVG displacement maps
+  const isTierA = !isAnalogue && (variant === 'chrome' || variant === 'capsule');
 
   useLayoutEffect(() => {
+    if (isAnalogue && containerRef.current) {
+      containerRef.current.style.backdropFilter = 'none';
+      containerRef.current.style.setProperty('-webkit-backdrop-filter', 'none');
+    }
     if (!isTierA || !containerRef.current) return;
     const el = containerRef.current;
 
@@ -263,7 +270,7 @@ export const LiquidGlass: React.FC<LiquidGlassProps> = ({
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [isTierA, radius]);
+  }, [isAnalogue, isTierA, radius]);
 
   // Generate Displacement Map & Apply SVG filter
   useLayoutEffect(() => {
@@ -313,7 +320,7 @@ export const LiquidGlass: React.FC<LiquidGlassProps> = ({
   return (
     <div
       ref={containerRef}
-      className={`${variantClass} ${className}`}
+      className={`${variantClass} ${isAnalogue ? 'analogue-surface' : ''} ${className}`}
       style={{
         width,
         height,

@@ -301,6 +301,15 @@ export interface NativeCoreBindings {
     title?: string | null,
     autoplay?: boolean
   ) => Promise<string>;
+  nativeAudioLoadHttp?: (
+    trackId: string,
+    url: string,
+    headersJson?: string | null,
+    mimeHint?: string | null,
+    durationMs?: number | null,
+    title?: string | null,
+    autoplay?: boolean
+  ) => Promise<string>;
   nativeAudioLoadYoutube?: (
     trackId: string,
     videoId: string,
@@ -313,6 +322,14 @@ export interface NativeCoreBindings {
   nativeAudioPreloadNextLocal?: (
     trackId: string,
     filePath: string,
+    title?: string | null
+  ) => Promise<string>;
+  nativeAudioPreloadNextHttp?: (
+    trackId: string,
+    url: string,
+    headersJson?: string | null,
+    mimeHint?: string | null,
+    durationMs?: number | null,
     title?: string | null
   ) => Promise<string>;
   probeTrackMetadataJson?: (filePath: string) => Promise<string>;
@@ -474,6 +491,32 @@ export async function nativeAudioLoadLocal(
   return JSON.parse(json) as NativeEngineSnapshot;
 }
 
+export async function nativeAudioLoadHttp(
+  trackId: string,
+  url: string,
+  opts?: {
+    headers?: Record<string, string> | null;
+    mimeHint?: string | null;
+    durationMs?: number | null;
+    title?: string | null;
+    autoplay?: boolean;
+  }
+): Promise<NativeEngineSnapshot | null> {
+  const core = getNativeCore();
+  if (!core?.nativeAudioLoadHttp) return null;
+  const headersJson = opts?.headers ? JSON.stringify(opts.headers) : null;
+  const json = await core.nativeAudioLoadHttp(
+    trackId,
+    url,
+    headersJson,
+    opts?.mimeHint ?? null,
+    opts?.durationMs ?? null,
+    opts?.title ?? null,
+    opts?.autoplay ?? true
+  );
+  return JSON.parse(json) as NativeEngineSnapshot;
+}
+
 export async function nativeAudioLoadYoutube(
   trackId: string,
   videoId: string,
@@ -507,6 +550,30 @@ export async function nativeAudioPreloadNextLocal(
   const core = getNativeCore();
   if (!core?.nativeAudioPreloadNextLocal) return null;
   const json = await core.nativeAudioPreloadNextLocal(trackId, filePath, title ?? null);
+  return JSON.parse(json) as Record<string, any>;
+}
+
+export async function nativeAudioPreloadNextHttp(
+  trackId: string,
+  url: string,
+  opts?: {
+    headers?: Record<string, string> | null;
+    mimeHint?: string | null;
+    durationMs?: number | null;
+    title?: string | null;
+  }
+): Promise<Record<string, any> | null> {
+  const core = getNativeCore();
+  if (!core?.nativeAudioPreloadNextHttp) return null;
+  const headersJson = opts?.headers ? JSON.stringify(opts.headers) : null;
+  const json = await core.nativeAudioPreloadNextHttp(
+    trackId,
+    url,
+    headersJson,
+    opts?.mimeHint ?? null,
+    opts?.durationMs ?? null,
+    opts?.title ?? null
+  );
   return JSON.parse(json) as Record<string, any>;
 }
 

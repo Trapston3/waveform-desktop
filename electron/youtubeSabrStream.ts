@@ -5,8 +5,10 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { SabrStream } from 'googlevideo/sabr-stream';
 import { buildSabrFormat, EnabledTrackTypes } from 'googlevideo/utils';
@@ -2760,6 +2762,155 @@ export async function resolveYoutubeStreamProtocolRequest(
   return serveActiveJobRangeResponse(request, state.job, parsedRange);
 }
 
+export interface NativeLoopbackProxyInfo {
+  port: number;
+  token: string;
+}
+
+let nativeLoopbackServer: http.Server | null = null;
+let nativeLoopbackPromise: Promise<NativeLoopbackProxyInfo> | null = null;
+let nativeLoopbackInfo: NativeLoopbackProxyInfo | null = null;
+
+export async function ensureNativeLoopbackProxyServer(
+  cacheDir: string = getDefaultCacheDir()
+): Promise<NativeLoopbackProxyInfo> {
+  if (nativeLoopbackInfo && nativeLoopbackServer?.listening) {
+    return nativeLoopbackInfo;
+  }
+  if (nativeLoopbackPromise) {
+    return nativeLoopbackPromise;
+  }
+
+  nativeLoopbackPromise = new Promise<NativeLoopbackProxyInfo>((resolve, reject) => {
+    const token = crypto.randomBytes(24).toString('hex');
+    const server = http.createServer(async (req, res) => {
+      const providedToken = req.headers['x-waveform-proxy-token'];
+      if (providedToken !== token) {
+        res.statusCode = 403;
+        res.setHeader('Content-Type', 'text/plain');
+        res.end('Forbidden');
+        return;
+      }
+
+      const method = req.method === 'HEAD' ? 'HEAD' : req.method === 'OPTIONS' ? 'OPTIONS' : 'GET';
+      const abortController = new AbortController();
+      res.on('close', () => {
+        if (!res.writableFinished) {
+          abortController.abort();
+        }
+      });
+
+      try {
+        const headers = new Headers();
+        const range = req.headers.range;
+        if (typeof range === 'string' && range) {
+          headers.set('Range', range);
+        }
+        const accept = req.headers.accept;
+        if (typeof accept === 'string' && accept) {
+          headers.set('Accept', accept);
+        }
+        const reqPath = req.url || '/';
+        const webRequest = new Request(`http://127.0.0.1:${nativeLoopbackInfo?.port || 0}${reqPath}`, {
+          method,
+          headers,
+          signal: abortController.signal,
+        });
+
+        const webResponse = await resolveYoutubeStreamProtocolRequest(webRequest, cacheDir);
+        res.statusCode = webResponse.status;
+        for (const [k, v] of webResponse.headers.entries()) {
+          if (k.toLowerCase() === 'transfer-encoding') continue;
+          res.setHeader(k, v);
+        }
+
+        if (method === 'HEAD' || !webResponse.body) {
+          res.end();
+          return;
+        }
+
+        const nodeStream = Readable.fromWeb(webResponse.body as any);
+        nodeStream.on('error', () => {
+          if (!res.destroyed) res.destroy();
+        });
+        res.on('close', () => {
+          nodeStream.destroy();
+        });
+        nodeStream.pipe(res);
+      } catch (err) {
+        if (!res.headersSent) {
+          res.statusCode = 502;
+          res.setHeader('Content-Type', 'text/plain');
+          res.end(err instanceof Error ? err.message : 'Loopback stream proxy error');
+        } else if (!res.destroyed) {
+          res.destroy();
+        }
+      }
+    });
+
+    server.on('error', (err) => {
+      nativeLoopbackPromise = null;
+      if (!nativeLoopbackInfo) {
+        reject(err);
+      }
+    });
+
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      if (!address || typeof address === 'string') {
+        nativeLoopbackPromise = null;
+        reject(new Error('Failed to bind native loopback proxy port'));
+        return;
+      }
+      nativeLoopbackServer = server;
+      nativeLoopbackInfo = { port: address.port, token };
+      resolve(nativeLoopbackInfo);
+    });
+  });
+
+  return nativeLoopbackPromise;
+}
+
+export function translateToLoopbackHttpUrl(
+  rawUrl: string,
+  loopback: NativeLoopbackProxyInfo
+): { url: string; headers: Record<string, string> } | null {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'waveform-stream:') {
+      return null;
+    }
+    const isProxy =
+      parsed.hostname === 'proxy' ||
+      parsed.pathname === '/proxy' ||
+      (!parsed.searchParams.get('v') && Boolean(parsed.searchParams.get('url')));
+    const endpoint = isProxy ? '/proxy' : '/yt';
+    return {
+      url: `http://127.0.0.1:${loopback.port}${endpoint}${parsed.search}`,
+      headers: {
+        'X-WaveForm-Proxy-Token': loopback.token,
+      },
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function closeNativeLoopbackProxyServer(): Promise<void> {
+  const server = nativeLoopbackServer;
+  nativeLoopbackServer = null;
+  nativeLoopbackPromise = null;
+  nativeLoopbackInfo = null;
+  if (!server) return;
+  await new Promise<void>((resolve) => {
+    try {
+      server.close(() => resolve());
+    } catch {
+      resolve();
+    }
+  });
+}
+
 export async function destroyAllSabrStreams(): Promise<void> {
   const jobs = [
     ...activeJobs.values(),
@@ -2772,5 +2923,5 @@ export async function destroyAllSabrStreams(): Promise<void> {
   activeSeekSeq.clear();
   completedProxyMimes.clear();
 
-  await Promise.all(jobs.map((job) => abortAndCleanupJob(job)));
+  await Promise.all([...jobs.map((job) => abortAndCleanupJob(job)), closeNativeLoopbackProxyServer()]);
 }

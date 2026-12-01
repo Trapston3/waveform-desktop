@@ -910,6 +910,102 @@ impl Task for NativePreloadNextLocalTask {
     }
 }
 
+fn parse_headers_json(raw: Option<&str>) -> Vec<(String, String)> {
+    let Some(text) = raw.map(|s| s.trim()).filter(|s| !s.is_empty()) else {
+        return Vec::new();
+    };
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(text) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    if let Some(obj) = val.as_object() {
+        for (k, v) in obj {
+            if let Some(s) = v.as_str() {
+                out.push((k.clone(), s.to_string()));
+            }
+        }
+    } else if let Some(arr) = val.as_array() {
+        for pair in arr {
+            if let Some(items) = pair.as_array() {
+                if items.len() >= 2 {
+                    if let (Some(k), Some(v)) = (items[0].as_str(), items[1].as_str()) {
+                        out.push((k.to_string(), v.to_string()));
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+pub struct NativeLoadHttpTask {
+    track_id: String,
+    url: String,
+    headers_json: Option<String>,
+    mime_hint: Option<String>,
+    duration_ms: Option<u64>,
+    title: Option<String>,
+    autoplay: bool,
+}
+
+impl Task for NativeLoadHttpTask {
+    type Output = Result<String, String>;
+    type JsValue = String;
+
+    fn compute(&mut self) -> NapiResult<Self::Output> {
+        let headers = parse_headers_json(self.headers_json.as_deref());
+        let res = NATIVE_ENGINE
+            .load_http_stream(
+                &self.track_id,
+                &self.url,
+                headers,
+                self.mime_hint.as_deref(),
+                self.duration_ms,
+                self.title.as_deref(),
+                self.autoplay,
+            )
+            .and_then(|snap| serde_json::to_string(&snap).map_err(|e| e.to_string()));
+        Ok(res)
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> NapiResult<Self::JsValue> {
+        output.map_err(napi::Error::from_reason)
+    }
+}
+
+pub struct NativePreloadNextHttpTask {
+    track_id: String,
+    url: String,
+    headers_json: Option<String>,
+    mime_hint: Option<String>,
+    duration_ms: Option<u64>,
+    title: Option<String>,
+}
+
+impl Task for NativePreloadNextHttpTask {
+    type Output = Result<String, String>;
+    type JsValue = String;
+
+    fn compute(&mut self) -> NapiResult<Self::Output> {
+        let headers = parse_headers_json(self.headers_json.as_deref());
+        let res = NATIVE_ENGINE
+            .preload_next_http(
+                &self.track_id,
+                &self.url,
+                headers,
+                self.mime_hint.as_deref(),
+                self.duration_ms,
+                self.title.as_deref(),
+            )
+            .and_then(|profile| serde_json::to_string(&profile).map_err(|e| e.to_string()));
+        Ok(res)
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> NapiResult<Self::JsValue> {
+        output.map_err(napi::Error::from_reason)
+    }
+}
+
 pub struct ProbeTrackMetadataTask {
     path: String,
 }
@@ -974,6 +1070,52 @@ pub fn native_audio_preload_next_local(
     AsyncTask::new(NativePreloadNextLocalTask {
         track_id,
         path,
+        title,
+    })
+}
+
+#[napi]
+pub fn native_audio_load_http(
+    track_id: String,
+    url: String,
+    headers_json: Option<String>,
+    mime_hint: Option<String>,
+    duration_ms: Option<f64>,
+    title: Option<String>,
+    autoplay: Option<bool>,
+) -> AsyncTask<NativeLoadHttpTask> {
+    let parsed_dur = duration_ms
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .map(|v| v.round() as u64);
+    AsyncTask::new(NativeLoadHttpTask {
+        track_id,
+        url,
+        headers_json,
+        mime_hint,
+        duration_ms: parsed_dur,
+        title,
+        autoplay: autoplay.unwrap_or(true),
+    })
+}
+
+#[napi]
+pub fn native_audio_preload_next_http(
+    track_id: String,
+    url: String,
+    headers_json: Option<String>,
+    mime_hint: Option<String>,
+    duration_ms: Option<f64>,
+    title: Option<String>,
+) -> AsyncTask<NativePreloadNextHttpTask> {
+    let parsed_dur = duration_ms
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .map(|v| v.round() as u64);
+    AsyncTask::new(NativePreloadNextHttpTask {
+        track_id,
+        url,
+        headers_json,
+        mime_hint,
+        duration_ms: parsed_dur,
         title,
     })
 }

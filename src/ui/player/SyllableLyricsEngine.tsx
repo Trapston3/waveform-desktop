@@ -30,6 +30,7 @@ export interface SyllableLyricsEngineProps {
   alignment?: 'left' | 'center';
   isLoading?: boolean;
   bottomOffsetClass?: string;
+  forcePlainMode?: boolean;
 }
 
 const ROW_GPU_TRANSITION =
@@ -398,6 +399,7 @@ export const SyllableLyricsEngine: React.FC<SyllableLyricsEngineProps> = React.m
   alignment,
   isLoading = false,
   bottomOffsetClass = 'bottom-6',
+  forcePlainMode = false,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const currentTrack = usePlayerStore((s) => s.currentTrack);
@@ -522,14 +524,15 @@ export const SyllableLyricsEngine: React.FC<SyllableLyricsEngineProps> = React.m
     return { measuredMs, isPaused, storePositionMs: storeState.positionMs };
   }, []);
 
-  // Check if lyrics are unsynchronized
+  // Check if lyrics are unsynchronized (or pinned to Plain display tier)
   const isUnsynced = useMemo(() => {
+    if (forcePlainMode) return true;
     if (!lyricsData || !lyricsData.lines || lyricsData.lines.length === 0) return false;
     if (lyricsData.syncType === 'plain' || lyricsData.type === 'UNSYNCED' || lyricsData.isSynced === false) {
       return true;
     }
     return lyricsData.lines.every((l) => l.startTimeMs === 0 && l.endTimeMs === 0);
-  }, [lyricsData]);
+  }, [forcePlainMode, lyricsData]);
 
   const hasRomanization = useMemo(
     () =>

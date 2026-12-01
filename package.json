@@ -1,6 +1,6 @@
 {
   "name": "waveform-desktop",
-  "version": "1.4.0-beta.1",
+  "version": "1.4.0-beta.2",
   "description": "WaveForm Windows Desktop Client",
   "private": true,
   "type": "module",

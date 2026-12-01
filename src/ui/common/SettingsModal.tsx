@@ -56,8 +56,22 @@ import {
   type AccountProvider,
 } from '../../services/AccountAuthService';
 import type { DiscordDisplayFormat } from '../../services/DiscordRpcService';
-import type { AppSettings, AudioEngineBackend } from '../../models/Settings';
-import { DEFAULT_AUDIO_ENGINE_SETTINGS, isEffectiveBetaUpdatesEnabled } from '../../models/Settings';
+import type {
+  AppSettings,
+  AudioEngineBackend,
+  LyricsDisplayTier,
+  PalettePresetId,
+  SeekbarStyleId,
+  SidebarMode,
+  SurfaceMode,
+} from '../../models/Settings';
+import {
+  DEFAULT_AUDIO_ENGINE_SETTINGS,
+  LYRICS_DISPLAY_TIERS,
+  isEffectiveBetaUpdatesEnabled,
+} from '../../models/Settings';
+import { HALFTONE_PALETTES, HALFTONE_PALETTE_LIST, useThemeStore } from '../theme/Theme';
+import { SEEKBAR_STYLE_OPTIONS } from '../player/WaveformCanvasSeekbar';
 
 export interface SettingsModalProps {
   isOpen: boolean;
@@ -395,6 +409,107 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
   const entries: SettingEntry[] = [
     // Appearance
     {
+      id: 'surfaceMode',
+      tab: 'appearance',
+      title: 'Surface Style',
+      description: 'Choose translucent Liquid Glass or flat editorial Halftone Analogue press surfaces',
+      keywords: 'surface style glass halftone analogue ink pulp matte',
+      control: (
+        <div className="inline-flex items-center gap-1 rounded-lg bg-[var(--color-surface-variant)] border border-[var(--color-outline)] p-0.5">
+          {(
+            [
+              { id: 'glass', label: 'Liquid Glass' },
+              { id: 'analogue', label: 'Halftone Analogue' },
+            ] as const
+          ).map((opt) => {
+            const active = (settings['appearance.surfaceMode'] || 'glass') === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                data-testid={`settings-surface-mode-${opt.id}`}
+                onClick={() => handleUpdate({ 'appearance.surfaceMode': opt.id as SurfaceMode })}
+                className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-[var(--color-accent)] text-[var(--color-accent-contrast,white)]'
+                    : 'text-[var(--color-primary)] hover:bg-white/5'
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+      ),
+    },
+    {
+      id: 'palettePreset',
+      tab: 'appearance',
+      title: 'Minimal Palette Pack',
+      description: 'Curated editorial palettes calibrated for both Dark/Ink and Light/Pulp themes',
+      keywords: 'palette pack catppuccin nord gruvbox rose pine tokyo night dracula halftone',
+      control: (
+        <div className="flex flex-wrap justify-end gap-1.5 max-w-md">
+          {HALFTONE_PALETTE_LIST.map((pal) => {
+            const active = (settings['appearance.palettePreset'] || 'default') === pal.id;
+            const currentMode = useThemeStore.getState().mode;
+            const activeSet = currentMode === 'light' ? pal.light : pal.dark;
+            return (
+              <button
+                key={pal.id}
+                type="button"
+                data-testid={`settings-palette-${pal.id}`}
+                title={pal.description}
+                onClick={() => {
+                  const targetSet =
+                    useThemeStore.getState().mode === 'light'
+                      ? HALFTONE_PALETTES[pal.id].light
+                      : HALFTONE_PALETTES[pal.id].dark;
+                  handleUpdate({
+                    'appearance.palettePreset': pal.id as PalettePresetId,
+                    'appearance.accentColor': targetSet.accent,
+                    'appearance.accentColorMode': 'custom',
+                  });
+                }}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors cursor-pointer ${
+                  active
+                    ? 'border-[var(--color-accent)] bg-[var(--color-accent-subtle)] text-[var(--color-primary)] font-semibold'
+                    : 'bg-[var(--color-surface-variant)] text-[var(--color-primary)] border-[var(--color-outline)] hover:border-[var(--color-accent)]'
+                }`}
+              >
+                <span
+                  className="w-3 h-3 rounded-full border border-white/25 shrink-0 flex items-center justify-center"
+                  style={{ backgroundColor: activeSet.background }}
+                >
+                  <span
+                    className="w-1.5 h-1.5 rounded-full"
+                    style={{ backgroundColor: activeSet.accent }}
+                  />
+                </span>
+                <span>{pal.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      ),
+    },
+    {
+      id: 'ditherCoverArt',
+      tab: 'appearance',
+      title: 'Primary-Color Dithered Cover Art',
+      description: 'Render album artwork as Bayer halftone duotone using your active surface & accent colors',
+      keywords: 'dither bayer cover art halftone duotone artwork',
+      control: (
+        <input
+          type="checkbox"
+          data-testid="settings-dither-cover-art"
+          checked={Boolean(settings['appearance.ditherCoverArt'])}
+          onChange={(e) => handleUpdate({ 'appearance.ditherCoverArt': e.target.checked })}
+          className="w-4 h-4 accent-[var(--color-accent)] cursor-pointer"
+        />
+      ),
+    },
+    {
       id: 'themeMode',
       tab: 'appearance',
       title: 'Theme Mode',
@@ -520,18 +635,58 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
     {
       id: 'waveformStyle',
       tab: 'appearance',
-      title: 'Waveform Style',
-      description: '68-bar amplitude seekbar vs standard linear slider',
-      keywords: 'waveform seekbar slider 68-bar',
+      title: 'Seekbar Style',
+      description: 'Choose from 6 curated playback seekbar renderers (or right-click any seekbar)',
+      keywords: 'waveform seekbar slider 68-bar halftone benday oscilloscope vernier pill',
       control: (
         <select
-          value={settings['appearance.waveformStyle']}
-          onChange={(e) => handleUpdate({ 'appearance.waveformStyle': e.target.value as any })}
+          data-testid="settings-seekbar-style"
+          value={settings['appearance.seekbarStyle'] || 'classic_waveform'}
+          onChange={(e) =>
+            handleUpdate({ 'appearance.seekbarStyle': e.target.value as SeekbarStyleId })
+          }
           className="px-3 py-1.5 rounded-lg bg-[var(--color-surface-variant)] border border-[var(--color-outline)] text-xs text-[var(--color-primary)]"
         >
-          <option value="bars68">68-Bar Waveform Seekbar</option>
-          <option value="thinSlider">Thin Slider</option>
+          {SEEKBAR_STYLE_OPTIONS.map((opt) => (
+            <option key={opt.id} value={opt.id}>
+              {opt.label}
+            </option>
+          ))}
         </select>
+      ),
+    },
+    {
+      id: 'sidebarMode',
+      tab: 'appearance',
+      title: 'Sidebar Display Mode',
+      description: 'Switch between Expanded, Compact Rail, or Hidden (Ctrl+B cycles / Ctrl+\\ toggles)',
+      keywords: 'sidebar expanded collapsed hidden drawer ctrl+b',
+      control: (
+        <div className="inline-flex items-center gap-1 rounded-lg bg-[var(--color-surface-variant)] border border-[var(--color-outline)] p-0.5">
+          {(
+            [
+              { id: 'expanded', label: 'Expanded' },
+              { id: 'collapsed', label: 'Collapsed' },
+              { id: 'hidden', label: 'Hidden' },
+            ] as const
+          ).map((opt) => {
+            const active = (settings['appearance.sidebarMode'] || 'expanded') === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => handleUpdate({ 'appearance.sidebarMode': opt.id as SidebarMode })}
+                className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-[var(--color-accent)] text-[var(--color-accent-contrast,white)] font-semibold'
+                    : 'text-[var(--color-primary)] hover:bg-white/5'
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
       ),
     },
     {
@@ -1037,6 +1192,34 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
           onChange={(e) => handleUpdate({ 'lyrics.enabled': e.target.checked })}
           className="w-4 h-4 accent-[var(--color-accent)] cursor-pointer"
         />
+      ),
+    },
+    {
+      id: 'lyricsDisplayTier',
+      tab: 'lyrics',
+      title: 'Lyrics Display Mode',
+      description: 'Three-tier quick switch between None (hidden), Plain text, and Synced karaoke lyrics',
+      keywords: 'lyrics display tier none plain synced quick toggle',
+      control: (
+        <div className="inline-flex items-center gap-1 rounded-lg bg-[var(--color-surface-variant)] border border-[var(--color-outline)] p-0.5">
+          {LYRICS_DISPLAY_TIERS.map((tier) => {
+            const active = (settings['lyrics.displayTier'] || 'synced') === tier;
+            return (
+              <button
+                key={tier}
+                type="button"
+                onClick={() => handleUpdate({ 'lyrics.displayTier': tier as LyricsDisplayTier })}
+                className={`px-2.5 py-1 rounded-md text-xs font-semibold capitalize transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-[var(--color-accent)] text-[var(--color-accent-contrast,white)]'
+                    : 'text-[var(--color-primary)] hover:bg-white/5'
+                }`}
+              >
+                {tier}
+              </button>
+            );
+          })}
+        </div>
       ),
     },
     {
@@ -2610,6 +2793,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
                           </div>
                         </div>
                       )}
+
+                      <div
+                        data-testid="settings-halftone-colophon"
+                        className="pt-2 border-t border-[var(--color-outline)] flex items-center justify-between text-[11px] text-[var(--color-on-surface-variant)]"
+                      >
+                        <span>WaveForm Desktop Print & Editorial Design</span>
+                        <span className="font-mono">Inspired by Halftone</span>
+                      </div>
                     </div>
                   )}
                 </div>

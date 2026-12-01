@@ -604,6 +604,180 @@ body {
   opacity: 0 !important;
 }
 
+/* ============================================================================
+ * Halftone Analogue Surface Mode (Ink Dark & Pulp Light — zero blur/glass/glow)
+ * ============================================================================ */
+html[data-surface-mode="analogue"] .waveform-ambient-backdrop {
+  display: none !important;
+}
+
+html[data-surface-mode="analogue"] .liquid-glass,
+html[data-surface-mode="analogue"] .liquid-glass-sidebar,
+html[data-surface-mode="analogue"] .liquid-glass-capsule,
+html[data-surface-mode="analogue"] .liquid-glass-card,
+html[data-surface-mode="analogue"] .acrylic-tile,
+html[data-surface-mode="analogue"] .liquid-glass-pill,
+html[data-surface-mode="analogue"] .analogue-surface,
+html[data-surface-mode="analogue"] [class*="backdrop-blur"] {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html[data-surface-mode="analogue"] header,
+html[data-surface-mode="analogue"] .liquid-glass,
+html[data-surface-mode="analogue"] .liquid-glass-sidebar,
+html[data-surface-mode="analogue"] .liquid-glass-capsule,
+html[data-surface-mode="analogue"] .analogue-surface,
+html[data-surface-mode="analogue"] footer > div,
+html[data-surface-mode="analogue"] aside {
+  background: var(--color-surface) !important;
+  background-image: none !important;
+  border-color: var(--color-outline) !important;
+  box-shadow: none !important;
+}
+
+html[data-surface-mode="analogue"] .liquid-glass-card,
+html[data-surface-mode="analogue"] .acrylic-tile {
+  background: var(--color-surface) !important;
+  border: 1px solid var(--color-outline) !important;
+  box-shadow: none !important;
+}
+
+html[data-surface-mode="analogue"] .liquid-glass-card:hover,
+html[data-surface-mode="analogue"] .acrylic-tile:hover {
+  transform: none !important;
+  background: var(--color-surface-variant) !important;
+  border-color: var(--glass-border) !important;
+  box-shadow: none !important;
+}
+
+html[data-surface-mode="analogue"] .liquid-glass-pill {
+  background: var(--color-surface-variant) !important;
+  background-image: none !important;
+  border: 1px solid var(--color-outline) !important;
+  box-shadow: none !important;
+  color: var(--color-text-primary) !important;
+}
+
+html[data-surface-mode="analogue"] .liquid-glass-pill:hover {
+  border-color: var(--glass-border) !important;
+}
+
+html[data-surface-mode="analogue"] .liquid-glass-pill-active {
+  background: var(--color-accent) !important;
+  border: 1px solid var(--color-accent) !important;
+  box-shadow: none !important;
+  color: var(--color-accent-contrast, #FFFFFF) !important;
+}
+
+html[data-surface-mode="analogue"] .artwork-lockup {
+  box-shadow: 0 0 0 1px var(--color-outline) !important;
+}
+
+html[data-surface-mode="analogue"] .font-mono,
+html[data-surface-mode="analogue"] time,
+html[data-surface-mode="analogue"] .tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.analogue-press-ground {
+  background-color: var(--color-bg);
+  background-image: radial-gradient(rgba(232, 228, 220, 0.055) 1px, transparent 1px);
+  background-size: 16px 16px;
+}
+
+.light .analogue-press-ground {
+  background-color: var(--color-bg);
+  background-image: radial-gradient(rgba(23, 22, 20, 0.075) 1px, transparent 1px);
+  background-size: 16px 16px;
+}
+
+/* Pulp Light WCAG AA Contrast Safety Rules (only active in Light Analogue mode) */
+html[data-surface-mode="analogue"].light {
+  color-scheme: light;
+}
+
+html[data-surface-mode="analogue"].light .analogue-press-surface,
+html[data-surface-mode="analogue"].light .now-playing-analogue-root,
+html[data-surface-mode="analogue"].light footer > div,
+html[data-surface-mode="analogue"].light aside,
+html[data-surface-mode="analogue"].light [role="dialog"],
+html[data-surface-mode="analogue"].light [role="menu"] {
+  color: var(--color-text-primary);
+}
+
+html[data-surface-mode="analogue"].light :where(
+  .text-white,
+  .text-white\/95,
+  .text-white\/90,
+  .text-white\/85,
+  .text-white\/80,
+  .text-white\/75,
+  .text-neutral-100,
+  .text-neutral-200
+):not(.bg-\[var\(--color-accent\)\]):not(.liquid-glass-pill-active):not(.bg-\[\#FA2D48\]):not(.bg-rose-500):not(.bg-rose-600):not(.bg-emerald-600):not([data-preserve-white="true"]):not(:where(.bg-\[var\(--color-accent\)\], .bg-\[\#FA2D48\], .liquid-glass-pill-active, .bg-rose-500, .bg-rose-600, .bg-emerald-600, [data-preserve-white="true"], [data-testid="full-bleed-visualizer-stage"], [data-testid="backdrop-visualizer-stage"]) *) {
+  color: var(--color-text-primary) !important;
+}
+
+html[data-surface-mode="analogue"].light :where(
+  .text-white\/70,
+  .text-white\/65,
+  .text-white\/60,
+  .text-white\/55,
+  .text-white\/50,
+  .text-white\/45,
+  .text-white\/40,
+  .text-white\/35,
+  .text-neutral-300,
+  .text-neutral-400
+):not(:where(.bg-\[var\(--color-accent\)\], .bg-\[\#FA2D48\], .liquid-glass-pill-active, [data-preserve-white="true"], [data-testid="full-bleed-visualizer-stage"], [data-testid="backdrop-visualizer-stage"]) *) {
+  color: var(--color-text-secondary) !important;
+}
+
+html[data-surface-mode="analogue"].light :where(
+  .bg-black\/20,
+  .bg-black\/30,
+  .bg-black\/40,
+  .bg-black\/45,
+  .bg-black\/50,
+  .bg-black\/60,
+  .bg-black\/75,
+  .bg-black\/80,
+  .bg-\[\#12131c\]\/95,
+  .bg-\[\#101014\]\/90
+):not([data-preserve-white="true"]) {
+  background-color: var(--color-surface) !important;
+}
+
+html[data-surface-mode="analogue"].light :where(
+  .bg-white\/5,
+  .bg-white\/\[0\.04\],
+  .bg-white\/\[0\.05\],
+  .bg-white\/\[0\.06\],
+  .bg-white\/\[0\.08\],
+  .bg-white\/10,
+  .bg-white\/12,
+  .bg-white\/15,
+  .bg-white\/20
+):not([data-preserve-white="true"]) {
+  background-color: var(--color-surface-variant) !important;
+}
+
+html[data-surface-mode="analogue"].light :where(
+  .border-white\/5,
+  .border-white\/10,
+  .border-white\/12,
+  .border-white\/15,
+  .border-white\/20
+):not([data-preserve-white="true"]) {
+  border-color: var(--color-outline) !important;
+}
+
+html[data-surface-mode="analogue"].light .now-playing-lyrics span[style*="translateY(-2px)"] {
+  text-shadow: none !important;
+  color: var(--color-accent) !important;
+}
+
 /* Now Playing Split-to-Centered Sidecar Collapse Transition (WS3) */
 .now-playing-sidecar-transition {
   transition:

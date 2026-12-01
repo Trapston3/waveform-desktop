@@ -217,6 +217,7 @@ describe('WS11: Discord Rich Presence', () => {
     assert.deepStrictEqual(paused, pausedMain);
     assert.strictEqual(paused.status_display_type, 0);
     assert.strictEqual(paused.timestamps, undefined);
+    assert.strictEqual('timestamps' in paused, false);
     assert.strictEqual(paused.assets.large_text, formatDiscordPausedBar(50000, 240000));
     assert.strictEqual(paused.assets.small_image, 'waveform_pause');
     assert.strictEqual(paused.assets.small_text, 'Paused at 00:50 / 04:00');
@@ -235,13 +236,47 @@ describe('WS11: Discord Rich Presence', () => {
     assert.deepStrictEqual(browsing, browsingMain);
     assert.strictEqual(browsing.status_display_type, 0);
     assert.strictEqual(browsing.timestamps, undefined);
+    assert.strictEqual('timestamps' in browsing, false);
     assert.strictEqual(browsing.details, 'Exploring an album');
     assert.strictEqual(browsing.state, 'WaveForm Desktop');
     assert.strictEqual(browsing.assets.large_image, 'waveform_logo');
-    assert.strictEqual(browsing.assets.large_text, 'WaveForm Desktop');
+    assert.strictEqual(browsing.assets.large_text, undefined);
+    assert.strictEqual('large_text' in browsing.assets, false);
+    assert.notStrictEqual(browsing.state, browsing.assets.large_text);
     assert.strictEqual(browsing.buttons?.length, 2);
     assert.strictEqual(browsing.buttons?.[0].label, 'Listen Together (X7K9P2)');
     assert.strictEqual(browsing.buttons?.[1].label, 'Get WaveForm');
+  });
+
+  test('DRPC-05a: large text omits duplicate album names and timestamps from paused/browsing payloads', () => {
+    const playingInput = {
+      title: 'Never Gonna Give You Up',
+      artist: 'Rick Astley',
+      durationSec: 213,
+      isPlaying: true,
+    };
+    const duplicateAlbums = [
+      'Never Gonna Give You Up on WaveForm',
+      'BY RICK ASTLEY',
+      'waveform',
+      'WAVEFORM DESKTOP',
+    ];
+
+    for (const albumName of duplicateAlbums) {
+      const payloads = [
+        buildDiscordActivityPayload({ ...playingInput, albumName }),
+        buildMainDiscordActivityPayload({ ...playingInput, albumName }),
+      ];
+      for (const payload of payloads) {
+        assert.strictEqual(payload.assets.large_text, undefined, `duplicate album: ${albumName}`);
+      }
+    }
+
+    const paused = buildDiscordActivityPayload({ title: 'Track', artist: 'Artist', isPlaying: false });
+    const browsing = buildDiscordActivityPayload({ presenceMode: 'browsing' });
+    assert.strictEqual('timestamps' in paused, false);
+    assert.strictEqual('timestamps' in browsing, false);
+    assert.strictEqual('large_text' in browsing.assets, false);
   });
 
   test('DRPC-06: getDiscordIpcPipePaths returns platform-correct pipe candidates', () => {

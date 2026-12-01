@@ -16,12 +16,16 @@ import {
 } from 'lucide-react';
 import { useThemeStore } from '../theme/Theme';
 import { useNavigationStore } from '../../state/navigationStore';
-import { useUpdateStore } from '../../state/settingsStore';
+import { useSettingsStore, useUpdateStore } from '../../state/settingsStore';
 import { getPlatformBridge, hasPlatformBridge } from '../../platform/index';
 
 export const DesktopTitleBar: React.FC = () => {
   const [isMaximized, setIsMaximized] = useState(false);
-  const { mode, toggleMode } = useThemeStore();
+  const mode = useThemeStore((s) => s.mode);
+  const toggleMode = () => {
+    const nextMode = mode === 'dark' ? 'light' : 'dark';
+    void useSettingsStore.getState().updateSettings({ 'appearance.themeMode': nextMode });
+  };
   const { goBack, goForward, canGoBack, canGoForward } = useNavigationStore();
   const updateState = useUpdateStore((s) => s.state);
   const isUpdateModalOpen = useUpdateStore((s) => s.isModalOpen);

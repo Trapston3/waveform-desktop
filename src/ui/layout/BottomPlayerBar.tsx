@@ -32,6 +32,7 @@ import { useLibraryStore } from '../../state/libraryStore';
 import { useSettingsStore } from '../../state/settingsStore';
 import { useNavigationStore } from '../../state/navigationStore';
 import { WaveformCanvasSeekbar } from '../player/WaveformCanvasSeekbar';
+import { useDitheredArtwork } from '../../utils/halftoneDither';
 import {
   PlayerPlayIcon,
   PlayerPauseIcon,
@@ -171,10 +172,12 @@ export const BottomPlayerBar: React.FC<BottomPlayerBarProps> = React.memo(({
       : null);
 
   const [artBroken, setArtBroken] = useState(false);
+  const ditherCoverArt = Boolean(settings['appearance.ditherCoverArt']);
+  const displayCoverUrl = useDitheredArtwork(activeTrack?.thumbnailUrl, ditherCoverArt);
 
   useEffect(() => {
     setArtBroken(false);
-  }, [activeTrack?.thumbnailUrl]);
+  }, [activeTrack?.thumbnailUrl, displayCoverUrl]);
 
   const isPlaying = externalIsPlaying !== undefined ? externalIsPlaying : playbackState === 'PLAYING';
   const handleTogglePlay = externalOnTogglePlay || togglePlay;
@@ -208,10 +211,10 @@ export const BottomPlayerBar: React.FC<BottomPlayerBarProps> = React.memo(({
             onClick={() => setNowPlayingModalOpen(true)}
             className="artwork-lockup relative group w-12 h-12 w-[54px] h-[54px] rounded-xl bg-neutral-900 shrink-0 cursor-pointer overflow-hidden transition-transform duration-200 hover:scale-105"
           >
-            {isValidImageUrl(activeTrack?.thumbnailUrl) && !artBroken ? (
+            {isValidImageUrl(displayCoverUrl) && !artBroken ? (
               <img
-                src={activeTrack.thumbnailUrl}
-                alt={activeTrack.title}
+                src={displayCoverUrl}
+                alt={activeTrack?.title || 'cover'}
                 onError={() => setArtBroken(true)}
                 className="w-full h-full object-cover"
               />

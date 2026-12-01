@@ -132,20 +132,37 @@ export function getSyncButtonTheme(
       });
 
     case 'CRTScanline': {
-      const isAmber = resolvedVar === 'p3-amber';
+      const isHalftoneGreen = resolvedVar === 'halftone-phosphor-green';
+      const isHalftoneAmber = resolvedVar === 'halftone-phosphor-amber';
+      const isAmber = resolvedVar === 'p3-amber' || isHalftoneAmber;
       const isTrinitron = resolvedVar === 'trinitron-rgb';
-      const crtColor = isAmber ? '#fbbf24' : isTrinitron ? accent : '#34d399';
+      const crtColor = isHalftoneGreen
+        ? '#5EF296'
+        : isHalftoneAmber
+        ? '#FFB347'
+        : isAmber
+        ? '#fbbf24'
+        : isTrinitron
+        ? accent
+        : '#34d399';
+      const crtBg = isHalftoneGreen
+        ? '#08110B'
+        : isHalftoneAmber
+        ? '#120D06'
+        : 'rgba(3, 7, 6, 0.94)';
       return buildTheme({
         styleId: 'CRTScanline',
         variationId: resolvedVar,
         label: '[ SYNC_PLAYBACK ]',
-        background: 'rgba(3, 7, 6, 0.94)',
+        background: crtBg,
         border: `1px solid ${crtColor}`,
         borderColor: crtColor,
         textColor: crtColor,
         accentColor: crtColor,
         dotColor: crtColor,
-        boxShadow: `0 0 18px rgba(0, 0, 0, 0.85), inset 0 0 10px rgba(52, 211, 153, 0.14)`,
+        boxShadow: isHalftoneGreen || isHalftoneAmber
+          ? 'none'
+          : `0 0 18px rgba(0, 0, 0, 0.85), inset 0 0 10px rgba(52, 211, 153, 0.14)`,
         backdropFilter: 'none',
         borderRadius: '2px',
         fontFamily: '"JetBrains Mono", Consolas, monospace',
@@ -229,7 +246,41 @@ export function getSyncButtonTheme(
       });
     }
 
-    case 'Editorial':
+    case 'Editorial': {
+      if (
+        resolvedVar === 'halftone-analogue' ||
+        resolvedVar === 'halftone-ink' ||
+        resolvedVar === 'halftone-pulp'
+      ) {
+        const isLight =
+          resolvedVar === 'halftone-pulp' ||
+          (resolvedVar === 'halftone-analogue' &&
+            typeof document !== 'undefined' &&
+            Boolean(document.documentElement?.classList?.contains('light')));
+        return buildTheme({
+          styleId: 'Editorial',
+          variationId: resolvedVar,
+          label: 'SYNC // PRESS',
+          background: isLight ? '#EAE3D5' : '#171715',
+          border: isLight
+            ? '1px solid rgba(23, 22, 20, 0.28)'
+            : '1px solid rgba(232, 228, 220, 0.24)',
+          borderColor: isLight ? 'rgba(23, 22, 20, 0.28)' : 'rgba(232, 228, 220, 0.24)',
+          textColor: isLight ? '#171614' : '#E8E4DC',
+          accentColor: accent,
+          dotColor: accent,
+          boxShadow: 'none',
+          backdropFilter: 'none',
+          borderRadius: '2px',
+          fontFamily: '"JetBrains Mono", monospace',
+          fontSize: '11px',
+          fontWeight: 600,
+          letterSpacing: '0.12em',
+          textTransform: 'uppercase',
+          padding: '7px 14px',
+          showDot: true,
+        });
+      }
       return resolvedVar === 'typewriter'
         ? buildTheme({
             styleId: 'Editorial',
@@ -273,6 +324,7 @@ export function getSyncButtonTheme(
             padding: '7px 14px',
             showDot: true,
           });
+    }
 
     case 'SolariSplitFlap':
       return buildTheme({

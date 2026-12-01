@@ -2,6 +2,7 @@
 // Root application workstation shell integrating navigation, audio controller, modals, and desktop ergonomics
 
 import React, { useEffect, useCallback } from 'react';
+import { PanelLeftOpen } from 'lucide-react';
 import { DesktopTitleBar } from './ui/layout/DesktopTitleBar';
 import { LeftSidebar, NavTab } from './ui/layout/LeftSidebar';
 import { MainViewport } from './ui/layout/MainViewport';
@@ -80,6 +81,8 @@ export const App: React.FC = () => {
   const monthlyStats = useLibraryStore((s) => s.monthlyStats);
   const yearlyReplayStats = useLibraryStore((s) => s.yearlyReplayStats);
   const isAmbientOpen = useLyricVisualizerStore((s) => s.isAmbientOpen);
+  const sidebarMode = useSettingsStore((s) => s.settings['appearance.sidebarMode'] || 'expanded');
+  const updateSettings = useSettingsStore((s) => s.updateSettings);
 
   const handleCloseReplay = useCallback(() => {
     setReplayOpen(false);
@@ -136,6 +139,19 @@ export const App: React.FC = () => {
 
       {/* 2. Responsive 3-Column Workstation Shell */}
       <div className="flex-1 flex min-h-0 overflow-hidden relative z-10">
+        {!dimensions.isCompact && sidebarMode === 'hidden' && (
+          <button
+            type="button"
+            data-testid="reveal-sidebar-btn"
+            onClick={() => void updateSettings({ 'appearance.sidebarMode': 'expanded' })}
+            title="Show Sidebar (Ctrl+B / Ctrl+\)"
+            aria-label="Show Sidebar"
+            className="liquid-glass-pill fixed top-14 left-3 z-30 w-8 h-8 rounded-lg flex items-center justify-center text-[var(--color-primary)] hover:border-[var(--color-accent)] transition-colors cursor-pointer"
+          >
+            <PanelLeftOpen size={15} />
+          </button>
+        )}
+
         {/* Left Column: Collapsible Navigation Sidebar */}
         {!dimensions.isCompact && (
           <LeftSidebar

@@ -7,7 +7,7 @@
 - **v1.3.8 hardening:** Carry forward navigation-map polish, audio-muxed exports, AutoEQ device switching, and collaborative Listen Together improvements.
 
 ## v1.4.0 — Pure-Rust Audio Engine, Smart DJ & Halftone Tribute
-### v1.4.0-beta.1 — Current Pre-Release: Audio Engine, Smart DJ & Lyrics/Sync Overhaul
+### v1.4.0-beta.1 — Pure-Rust Audio Engine, Smart DJ & Lyrics/Sync Overhaul
 - **Pure-Rust audio engine:** `symphonia` + `symphonia-opus` + `cpal` + WASAPI Exclusive output (with seamless shared-mode & Web Audio fallback), hardware `consumed_frames` clock, gapless pre-decode, live EQ/AutoEQ, and native Rust SABR/UMP YouTube transport.
 - **Native probing & verification:** ALAC/M4A/OGG/Opus/FLAC/MP3/WAV cover-art and metadata probing plus `waveform-verify` CLI diagnostics.
 - **Beat-locked Smart DJ Automix:** ONNX beat detection & vocal-clash avoidance (`Idle -> Arming -> Lapping`), LoopMix, `<= 2.5 BPM/bar` ramp, 200 Hz Butterworth bass-swap sweeps, equal-power fallback, and interactive `MixWaveformPill` with instant abort.
@@ -15,11 +15,13 @@
 - **SemVer 2.0.0 Pre-Release Updater & Session Continuity:** `/releases?per_page=20` beta opt-in channel with `BETA` badge, compact auto-dismissing `"Updated to vX.Y.Z"` toast (non-retriggering), unified single-source-of-truth shuffle, and clean empty cold boot (restoring session only across auto-update relaunches).
 - **Multilingual & Hindi Lyrics Polish:** Real English meaning translation (`Original | Romanized | English` with Hinglish `sl=hi` retry & glossary), Unicode/Devanagari/Hinglish iOS emoji reactions, Bollywood title cleaning, resolved-duration refetch, `±60s` sync offsets, Auto-Align to Vocals, and Classic Lyrics `Sync to Now`.
 
-### v1.4.0-beta.2 — Halftone Minimalist Tribute
-- Add Halftone Analogue Ink/Pulp styling in Editorial and Halftone Phosphor in CRT, plus optional primary-color dithered cover art.
-- Ship Halftone palette packs: Catppuccin, Nord, Gruvbox, Rose Pine, Tokyo Night, and Dracula.
-- Add six seekbar styles, three-state sidebar collapse, and a three-tier lyrics quick-toggle.
-- Smooth perceptual volume changes and add an About colophon crediting the Halftone inspiration.
+### v1.4.0-beta.2 — Current Pre-Release: Native Online Streaming, Perceptual Volume & Halftone Minimalist Tribute
+- **Native Rust Online Streaming & Loopback SABR Proxy:** Generalized HTTP `206` range + `200 OK` progressive decoding with magic-byte & MIME hints, `ResetRequired` recovery, token-authenticated localhost loopback proxy for YouTube SABR & proxy streams, HTTP next-track preload, and actionable `[NativeAudio]` logs.
+- **Zero-Latency Perceptual Volume Smoothing:** Lock-free `AtomicU32` master gain moved into hardware `cpal`/WASAPI Exclusive render callbacks (~12–15ms hardware buffers) with `v^2.5` perceptual taper, ~20ms exponential smoothing, and <=1-frame rAF IPC coalescing.
+- **Discord Rich Presence Cleanup:** Eliminate duplicated `"WaveForm Desktop"` large-image hover text in browsing or matching fields and omit playback timestamps when paused or browsing.
+- **Full-App Halftone Analogue Surface Mode (`Ink` Dark & `Pulp` Light):** Editorial flat-matte surfaces (`#111110`/`#171715` Ink Dark and `#F2EDE3`/`#EAE3D5` Pulp Light) with 1px hairlines, `tabular-nums`, zero blur/glow/lens distortion, matte press ground, and WCAG AA contrast safety alongside unchanged default Liquid Glass mode.
+- **Halftone Minimal Palette Pack & Optional Dithered Artwork:** Catppuccin, Nord, Gruvbox, Rose Pine, Tokyo Night, and Dracula presets calibrated for both Dark and Light modes, plus opt-in Bayer 4x4/8x8 primary-color duotone artwork dithering with bounded LRU cache.
+- **Halftone Visualizer Variations, 6 Seekbars & QoL Controls:** Add `Halftone Analogue`/`Ink`/`Pulp` in Editorial and `Halftone Phosphor Green`/`Amber` in CRTScanline (12 consolidated styles), 6 curated Canvas2D seekbar renderers with right-click switching, 3-state collapsible/hideable sidebar (`Ctrl+B` / `Ctrl+\`), 3-tier lyrics quick-toggle (`None` | `Plain` | `Synced`), and an *"Inspired by Halftone"* colophon under App Updates.
 
 ### v1.4.0 Stable
 - Stabilize the Rust playback pipeline, Smart DJ tools, and Halftone interface after beta feedback.

@@ -5,6 +5,8 @@ import { useEffect } from 'react';
 import { usePlayerStore } from '../../state/playerStore';
 import { useQueueStore } from '../../state/queueStore';
 import { useNavigationStore } from '../../state/navigationStore';
+import { useSettingsStore } from '../../state/settingsStore';
+import type { SidebarMode } from '../../models/Settings';
 
 export function isInputElementFocused(): boolean {
   if (typeof document === 'undefined') return false;
@@ -62,6 +64,23 @@ export function useKeyboardShortcuts(options?: UseKeyboardShortcutsOptions) {
           e.preventDefault();
           useNavigationStore.getState().requestSearchFocus();
           options?.onFocusSearch?.();
+          return;
+        }
+        if (!e.shiftKey && !e.altKey && (key === 'b' || e.code === 'KeyB')) {
+          e.preventDefault();
+          const settingsStore = useSettingsStore.getState();
+          const cur = (settingsStore.settings['appearance.sidebarMode'] as SidebarMode | undefined) || 'expanded';
+          const next: SidebarMode =
+            cur === 'expanded' ? 'collapsed' : cur === 'collapsed' ? 'hidden' : 'expanded';
+          void settingsStore.updateSettings({ 'appearance.sidebarMode': next });
+          return;
+        }
+        if (!e.shiftKey && !e.altKey && (e.key === '\\' || e.code === 'Backslash')) {
+          e.preventDefault();
+          const settingsStore = useSettingsStore.getState();
+          const cur = (settingsStore.settings['appearance.sidebarMode'] as SidebarMode | undefined) || 'expanded';
+          const next: SidebarMode = cur === 'hidden' ? 'expanded' : 'hidden';
+          void settingsStore.updateSettings({ 'appearance.sidebarMode': next });
           return;
         }
         // Block other action shortcuts when Ctrl/Cmd is held

@@ -27,6 +27,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   ChevronDown,
+  EyeOff,
 } from 'lucide-react';
 import {
   useLibraryStore,
@@ -36,6 +37,8 @@ import {
 import { useNavigationStore, PrimaryTab } from '../../state/navigationStore';
 import { usePlayerStore } from '../../state/playerStore';
 import { useQueueStore } from '../../state/queueStore';
+import { useSettingsStore } from '../../state/settingsStore';
+import type { SidebarMode } from '../../models/Settings';
 import { MusicService } from '../../services/MusicService';
 import { WaveFormLogoIcon } from '../common/WaveFormIcons';
 import type { OpenContextMenuFn } from '../hooks/useContextMenu';
@@ -66,13 +69,11 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   onSelectTab,
   onOpenContextMenu,
 }) => {
-  const [isCollapsed, setIsCollapsed] = useState<boolean>(() => {
-    try {
-      return typeof localStorage !== 'undefined' && localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === 'true';
-    } catch {
-      return false;
-    }
-  });
+  const sidebarMode = useSettingsStore(
+    (s) => (s.settings['appearance.sidebarMode'] as SidebarMode | undefined) || 'expanded'
+  );
+  const updateSettings = useSettingsStore((s) => s.updateSettings);
+  const isCollapsed = sidebarMode === 'collapsed';
   const [isHoverExpanded, setIsHoverExpanded] = useState(false);
   const [isSearchFocused, setIsSearchFocused] = useState(false);
   const [isLibraryOpen, setIsLibraryOpen] = useState(true);
@@ -172,25 +173,47 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
     }
   };
 
+  useEffect(() => {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(SIDEBAR_COLLAPSED_KEY, String(sidebarMode === 'collapsed'));
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    if (sidebarMode !== 'collapsed') {
+      setIsHoverExpanded(false);
+    }
+    if (sidebarMode === 'hidden') {
+      setIsHoverExpanded(false);
+      setIsSearchFocused(false);
+      setIsSuggestionsOpen(false);
+    }
+  }, [sidebarMode]);
+
   const toggleCollapse = () => {
     if (leaveTimerRef.current) {
       clearTimeout(leaveTimerRef.current);
       leaveTimerRef.current = null;
     }
-    setIsCollapsed((prev) => {
-      const next = !prev;
-      try {
-        localStorage.setItem(SIDEBAR_COLLAPSED_KEY, String(next));
-      } catch {
-        // Ignore storage errors
-      }
-      setIsHoverExpanded(false);
-      if (next) {
-        setIsSearchFocused(false);
-        setIsSuggestionsOpen(false);
-      }
-      return next;
-    });
+    const nextMode: SidebarMode = sidebarMode === 'collapsed' ? 'expanded' : 'collapsed';
+    setIsHoverExpanded(false);
+    if (nextMode === 'collapsed') {
+      setIsSearchFocused(false);
+      setIsSuggestionsOpen(false);
+    }
+    void updateSettings({ 'appearance.sidebarMode': nextMode });
+  };
+
+  const hideSidebar = () => {
+    if (leaveTimerRef.current) {
+      clearTimeout(leaveTimerRef.current);
+      leaveTimerRef.current = null;
+    }
+    setIsHoverExpanded(false);
+    setIsSearchFocused(false);
+    setIsSuggestionsOpen(false);
+    void updateSettings({ 'appearance.sidebarMode': 'hidden' });
   };
 
   const handleSearchSubmit = (e: React.FormEvent) => {
@@ -276,6 +299,10 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
         : 'text-[var(--color-on-surface-variant)] dark:hover:text-white hover:text-black dark:hover:bg-white/[0.06] hover:bg-black/[0.04]'
     }`;
 
+  if (sidebarMode === 'hidden') {
+    return null;
+  }
+
   return (
     <aside
       onMouseEnter={handleMouseEnter}
@@ -359,15 +386,25 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               )}
             </form>
 
-            {/* Show Collapse/Pin toggle button ONLY when expanded */}
+            {/* Show Collapse/Pin & Hide toggle buttons when expanded */}
             <button
               type="button"
               onClick={toggleCollapse}
-              title={isCollapsed ? 'Pin Sidebar Open' : 'Collapse Sidebar'}
+              title={isCollapsed ? 'Pin Sidebar Open (Ctrl+B)' : 'Collapse Sidebar (Ctrl+B)'}
               aria-label={isCollapsed ? 'Pin Sidebar Open' : 'Collapse Sidebar'}
               className="w-8 h-8 shrink-0 flex items-center justify-center rounded-lg dark:bg-white/[0.05] bg-black/[0.04] dark:hover:bg-white/10 hover:bg-black/[0.08] border dark:border-white/10 border-black/10 text-[var(--color-on-surface-variant)] dark:hover:text-white hover:text-black transition-colors cursor-pointer"
             >
               {isCollapsed ? <PanelLeftOpen size={15} /> : <PanelLeftClose size={15} />}
+            </button>
+            <button
+              type="button"
+              data-testid="sidebar-hide-btn"
+              onClick={hideSidebar}
+              title="Hide Sidebar (Ctrl+\)"
+              aria-label="Hide Sidebar"
+              className="w-8 h-8 shrink-0 flex items-center justify-center rounded-lg dark:bg-white/[0.05] bg-black/[0.04] dark:hover:bg-white/10 hover:bg-black/[0.08] border dark:border-white/10 border-black/10 text-[var(--color-on-surface-variant)] dark:hover:text-white hover:text-black transition-colors cursor-pointer"
+            >
+              <EyeOff size={14} />
             </button>
           </>
         ) : (

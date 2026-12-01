@@ -1,6 +1,7 @@
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { register } from 'node:module';
@@ -47,6 +48,12 @@ const {
   computeSvfEqMagnitudeDb,
   registerNativeDspAccelerator,
 } = await import('../../src/audio/DspChain.ts');
+
+const {
+  ensureNativeLoopbackProxyServer,
+  translateToLoopbackHttpUrl,
+  closeNativeLoopbackProxyServer,
+} = await import('../../electron/youtubeSabrStream.ts');
 
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'waveform-rust-core-test-'));
 
@@ -429,8 +436,10 @@ test('waveform-napi exports pure-Rust audio playback, device enumeration, vocal 
 
   for (const fnName of [
     'nativeAudioLoadLocal',
+    'nativeAudioLoadHttp',
     'nativeAudioLoadYoutube',
     'nativeAudioPreloadNextLocal',
+    'nativeAudioPreloadNextHttp',
     'probeTrackMetadataJson',
     'nativeAudioPlay',
     'nativeAudioPause',
@@ -465,5 +474,182 @@ test('waveform-napi exports pure-Rust audio playback, device enumeration, vocal 
   if (fs.existsSync(wavSample)) {
     const probed = JSON.parse(await core.probeTrackMetadataJson(wavSample));
     assert.ok(typeof probed === 'object' && probed !== null);
+  }
+});
+
+function buildSynthesizedWav(durationSec = 0.6, sampleRate = 44100) {
+  const numSamples = Math.floor(sampleRate * durationSec);
+  const dataBytes = numSamples * 4;
+  const buf = Buffer.alloc(44 + dataBytes);
+  buf.write('RIFF', 0, 'ascii');
+  buf.writeUInt32LE(36 + dataBytes, 4);
+  buf.write('WAVE', 8, 'ascii');
+  buf.write('fmt ', 12, 'ascii');
+  buf.writeUInt32LE(16, 16);
+  buf.writeUInt16LE(1, 20);
+  buf.writeUInt16LE(2, 22);
+  buf.writeUInt32LE(sampleRate, 24);
+  buf.writeUInt32LE(sampleRate * 4, 28);
+  buf.writeUInt16LE(4, 32);
+  buf.writeUInt16LE(16, 34);
+  buf.write('data', 36, 'ascii');
+  buf.writeUInt32LE(dataBytes, 40);
+  for (let i = 0; i < numSamples; i++) {
+    const v = Math.round(Math.sin((2 * Math.PI * 220 * i) / sampleRate) * 6000);
+    buf.writeInt16LE(v, 44 + i * 4);
+    buf.writeInt16LE(v, 44 + i * 4 + 2);
+  }
+  return buf;
+}
+
+test('nativeAudioLoadHttp streams HTTP 206 range & 200 progressive audio, seeks, preloads, and adjusts volume', async () => {
+  delete process.env.WAVEFORM_NATIVE_CORE_PATH;
+  resetNativeCoreForTests();
+  const core = getNativeCore();
+  assert.ok(core);
+
+  const wavSample = path.resolve('src/assets/samples/test_sample.wav');
+  const wavBuf = fs.existsSync(wavSample) ? fs.readFileSync(wavSample) : buildSynthesizedWav();
+  let seenAuthToken = null;
+  let rangeHits = 0;
+  let progressiveHits = 0;
+
+  const server = http.createServer((req, res) => {
+    seenAuthToken = req.headers['x-test-token'] || seenAuthToken;
+    const urlPath = (req.url || '/').split('?')[0];
+    if (urlPath === '/range.wav') {
+      rangeHits += 1;
+      const rangeHeader = req.headers.range;
+      if (rangeHeader && /^bytes=\d+-\d*$/.test(String(rangeHeader))) {
+        const match = /^bytes=(\d+)-(\d*)$/.exec(String(rangeHeader));
+        const start = Math.max(0, Math.min(wavBuf.length - 1, Number(match[1])));
+        const end = match[2] ? Math.min(wavBuf.length - 1, Number(match[2])) : wavBuf.length - 1;
+        res.statusCode = 206;
+        res.setHeader('Content-Type', 'audio/wav');
+        res.setHeader('Accept-Ranges', 'bytes');
+        res.setHeader('Content-Range', `bytes ${start}-${end}/${wavBuf.length}`);
+        res.setHeader('Content-Length', String(end - start + 1));
+        if (req.method === 'HEAD') {
+          res.end();
+        } else {
+          res.end(wavBuf.subarray(start, end + 1));
+        }
+        return;
+      }
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'audio/wav');
+      res.setHeader('Accept-Ranges', 'bytes');
+      res.setHeader('Content-Length', String(wavBuf.length));
+      if (req.method === 'HEAD') res.end();
+      else res.end(wavBuf);
+      return;
+    }
+
+    if (urlPath === '/progressive.wav') {
+      progressiveHits += 1;
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'audio/wav');
+      // Intentionally omit Content-Length & 206 so progressive BodyReader path runs
+      if (req.method === 'HEAD') res.end();
+      else res.end(wavBuf);
+      return;
+    }
+
+    res.statusCode = 404;
+    res.end('Not found');
+  });
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  const baseUrl = `http://127.0.0.1:${address.port}`;
+
+  try {
+    const headersJson = JSON.stringify({ 'X-Test-Token': 'waveform-test-secret' });
+    const rangeSnap = JSON.parse(
+      await core.nativeAudioLoadHttp(
+        'test-http-range',
+        `${baseUrl}/range.wav`,
+        headersJson,
+        'audio/wav',
+        null,
+        'Range WAV Test',
+        false
+      )
+    );
+    assert.notEqual(rangeSnap.state, 'error', `Range HTTP load error: ${rangeSnap.lastError}`);
+    assert.ok(rangeSnap.durationMs > 0, `Expected positive durationMs, got ${rangeSnap.durationMs}`);
+    assert.equal(seenAuthToken, 'waveform-test-secret');
+    assert.ok(rangeHits >= 1);
+
+    assert.equal(core.nativeAudioSetVolume(0.5), true);
+    const seeked = core.nativeAudioSeekMs(50);
+    assert.ok(seeked >= 0);
+
+    const preloadRes = JSON.parse(
+      await core.nativeAudioPreloadNextHttp(
+        'test-http-preload',
+        `${baseUrl}/range.wav`,
+        headersJson,
+        'audio/wav',
+        rangeSnap.durationMs,
+        'Preloaded WAV'
+      )
+    );
+    assert.equal(preloadRes.trackId, 'test-http-preload');
+
+    const progSnap = JSON.parse(
+      await core.nativeAudioLoadHttp(
+        'test-http-progressive',
+        `${baseUrl}/progressive.wav`,
+        null,
+        'audio/wav',
+        rangeSnap.durationMs,
+        'Progressive WAV Test',
+        false
+      )
+    );
+    assert.notEqual(progSnap.state, 'error', `Progressive HTTP load error: ${progSnap.lastError}`);
+    assert.ok(progressiveHits >= 1);
+  } finally {
+    try {
+      core.nativeAudioStop();
+    } catch {}
+    await new Promise((resolve) => {
+      server.closeAllConnections?.();
+      server.close(() => resolve());
+    });
+  }
+});
+
+test('Electron native loopback HTTP proxy enforces per-process auth token and translates waveform-stream URLs', async () => {
+  const loopback = await ensureNativeLoopbackProxyServer(path.join(tmpRoot, 'sabr-cache'));
+  try {
+    assert.ok(loopback.port > 0);
+    assert.ok(loopback.token.length >= 24);
+
+    const ytTranslated = translateToLoopbackHttpUrl('waveform-stream://yt?v=dQw4w9WgXcQ', loopback);
+    assert.ok(ytTranslated);
+    assert.equal(ytTranslated.url, `http://127.0.0.1:${loopback.port}/yt?v=dQw4w9WgXcQ`);
+    assert.equal(ytTranslated.headers['X-WaveForm-Proxy-Token'], loopback.token);
+
+    const proxyTranslated = translateToLoopbackHttpUrl(
+      'waveform-stream://proxy?url=https%3A%2F%2Fcdn.example.com%2Ftrack.flac',
+      loopback
+    );
+    assert.ok(proxyTranslated);
+    assert.match(proxyTranslated.url, new RegExp(`^http://127\\.0\\.0\\.1:${loopback.port}/proxy\\?url=`));
+    assert.equal(proxyTranslated.headers['X-WaveForm-Proxy-Token'], loopback.token);
+
+    // Reject requests lacking the random X-WaveForm-Proxy-Token header
+    const unauthRes = await fetch(`http://127.0.0.1:${loopback.port}/yt?v=dQw4w9WgXcQ`);
+    assert.equal(unauthRes.status, 403);
+
+    // Authenticated request validates query cleanly
+    const badYtRes = await fetch(`http://127.0.0.1:${loopback.port}/yt?v=bad`, {
+      headers: { 'X-WaveForm-Proxy-Token': loopback.token },
+    });
+    assert.equal(badYtRes.status, 400);
+  } finally {
+    await closeNativeLoopbackProxyServer();
   }
 });
